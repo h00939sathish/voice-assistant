@@ -1,6 +1,8 @@
 import asyncio
 import importlib.util
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -82,3 +84,45 @@ def test_tool_request_normalizes_aliases():
 
     assert tool_name == "weather"
     assert args["command"] == "weather in Pune"
+
+
+@pytest.mark.asyncio
+async def test_desktop_windows_returns_live_window_list(monkeypatch):
+    api_server = load_api_server()
+
+    class FakeAgent:
+        def list_windows(self):
+            return [
+                {"title": "Untitled - Notepad", "hwnd": 132, "process": "NOTEPAD.EXE"}
+            ]
+
+    fake_module = SimpleNamespace(DesktopAgent=FakeAgent, ScreenVision=None)
+    monkeypatch.setitem(sys.modules, "assistant.desktop_agent", fake_module)
+    monkeypatch.setattr(api_server, "_get_assistant", lambda: object())
+    monkeypatch.setattr(api_server, "_remote_gate_response", lambda *a, **k: None)
+
+    assert await api_server.desktop_windows() == {
+        "windows": [
+            {"title": "Untitled - Notepad", "hwnd": 132, "process": "NOTEPAD.EXE"}
+        ]
+    }
+
+
+@pytest.mark.asyncio
+async def test_desktop_screenshot_reports_capture_failure(monkeypatch):
+    from fastapi import HTTPException
+
+    class FakeVision:
+        def save_screenshot(self, path):
+            return False
+
+    api_server = load_api_server()
+    fake_module = SimpleNamespace(DesktopAgent=None, ScreenVision=FakeVision)
+    monkeypatch.setitem(sys.modules, "assistant.desktop_agent", fake_module)
+    monkeypatch.setattr(api_server, "_get_assistant", lambda: object())
+    monkeypatch.setattr(api_server, "_remote_gate_response", lambda *a, **k: None)
+
+    with pytest.raises(HTTPException) as exc:
+        await api_server.desktop_screenshot()
+
+    assert exc.value.status_code == 503

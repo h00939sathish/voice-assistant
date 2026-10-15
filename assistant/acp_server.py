@@ -286,7 +286,7 @@ class ACPServer:
         skill_name = args.get("skill_name", "")
         params = args.get("params", {})
         if self._assistant and hasattr(self._assistant, "skill_router"):
-            result = self._assistant.skill_router.run_skill(skill_name, params)
+            result = await self._assistant.skill_router.run_skill(skill_name, params)
             return str(result)
         return "Skill execution unavailable"
 

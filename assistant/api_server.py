@@ -823,36 +823,41 @@ async def desktop_execute(req: DesktopExecuteRequest):
 
 @app.get("/api/desktop/screenshot")
 async def desktop_screenshot():
-    """Take screenshot via skill router."""
+    """Take a screenshot through the desktop vision layer."""
     try:
         assistant = _get_assistant()
         gated = _remote_gate_response(assistant, "desktop", {"action": "screenshot"})
         if gated is not None:
             return gated
-        if hasattr(assistant, "skill_router"):
-            result = assistant.skill_router.run_skill(
-                "desktop", {"action": "screenshot"}
+        from assistant.desktop_agent import ScreenVision
+
+        path = "screenshots/api_screenshot.png"
+        saved = await asyncio.to_thread(ScreenVision().save_screenshot, path)
+        if not saved:
+            raise HTTPException(
+                status_code=503, detail="Screenshot capture unavailable"
             )
-            return {"result": result}
-        raise HTTPException(status_code=500, detail="Desktop not available")
+        return {"ok": True, "path": path}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/desktop/windows")
 async def desktop_windows():
-    """List open windows via skill router."""
+    """List open windows through the desktop agent."""
     try:
         assistant = _get_assistant()
         gated = _remote_gate_response(assistant, "desktop", {"action": "list_windows"})
         if gated is not None:
             return gated
-        if hasattr(assistant, "skill_router"):
-            result = assistant.skill_router.run_skill(
-                "desktop", {"action": "list_windows"}
-            )
-            return {"windows": result}
-        raise HTTPException(status_code=500, detail="Desktop not available")
+        from assistant.desktop_agent import DesktopAgent
+
+        windows = await asyncio.to_thread(DesktopAgent().list_windows)
+        return {"windows": windows}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

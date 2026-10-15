@@ -228,3 +228,53 @@ async def test_noisy_keywords_do_not_hijack_other_intents(loaded_router):
     assert SkillsRegistry.match_skill("set an alarm clock for 7am").name == "reminder"
     assert SkillsRegistry.match_skill("copy file report.pdf to docs").name == "file_manager"
     assert SkillsRegistry.match_skill("what's on my schedule").name == "calendar"
+
+
+@pytest.mark.asyncio
+async def test_run_skill_passes_structured_args_to_the_skill(monkeypatch):
+    router = SkillRouter()
+    seen = {}
+
+    class FakeSkill:
+        async def handle_tool_call(self, args, context):
+            seen["args"] = args
+            return "launched"
+
+    monkeypatch.setattr(router, "_get_skill_instance", lambda name: FakeSkill())
+
+    result = await router.run_skill(
+        "computer_use", {"command": "launch_app", "app": "chrome"}
+    )
+
+    assert result == "launched"
+    assert seen["args"] == {"command": "launch_app", "app": "chrome"}
+
+
+@pytest.mark.asyncio
+async def test_run_skill_routes_through_tool_runner_so_the_gate_applies():
+    calls = []
+
+    class FakeResult:
+        status = "ok"
+        data = {"windows": []}
+        summary = "listed"
+
+    class FakeRunner:
+        async def execute(self, name, args, user_intent, context):
+            calls.append((name, args, user_intent))
+            return FakeResult()
+
+    router = SkillRouter(tool_runner=FakeRunner())
+
+    result = await router.run_skill("desktop_agent", {"command": "list windows"})
+
+    assert result == {"windows": []}
+    assert calls == [("desktop_agent", {"command": "list windows"}, "list windows")]
+
+
+@pytest.mark.asyncio
+async def test_run_skill_reports_unavailable_skill(monkeypatch):
+    router = SkillRouter()
+    monkeypatch.setattr(router, "_get_skill_instance", lambda name: None)
+
+    assert "not available" in await router.run_skill("no_such_skill", {})

@@ -270,6 +270,34 @@ class SkillRouter:
         """Public entry point for direct skill invocation (workflows, APIs)."""
         return await self._execute_skill(name, text, context or {})
 
+    async def run_skill(
+        self,
+        name: str,
+        args: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> Any:
+        """Invoke a skill with structured tool arguments (HTTP and ACP callers)."""
+        args = dict(args or {})
+        context = context or {"source": "run_skill"}
+        intent = str(
+            args.get("command") or args.get("query") or args.get("text") or name
+        )
+
+        if self.tool_runner is not None:
+            result = await self.tool_runner.execute(
+                name, args, user_intent=intent, context=context
+            )
+            if result.status == "ok":
+                return result.data if result.data is not None else result.summary
+            return result.to_content_str()
+
+        instance = self._get_skill_instance(name)
+        if instance is None:
+            return f"Skill '{name}' is not available."
+        if hasattr(instance, "handle_tool_call"):
+            return await instance.handle_tool_call(args, context)
+        return await instance.handle(intent, context)
+
     async def _execute_skill(
         self, name: str, text: str, context: dict[str, Any]
     ) -> str | SkillResponse | None:
