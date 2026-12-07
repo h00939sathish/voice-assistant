@@ -267,6 +267,11 @@ class ComputerUseSkill(BaseSkill):
             return self._send_keys(args.get("keys", ""))
         if cmd == "accessibility":
             return await self._accessibility_action(args)
+        # Models sometimes put free text in `command` instead of the enum.
+        # Fall back to natural-language intent classification.
+        fallback = await self.handle(cmd, context)
+        if fallback is not None:
+            return fallback
         return f"Unknown computer_use command: {cmd}"
 
     # ------------------------------------------------------------------
@@ -339,7 +344,17 @@ class ComputerUseSkill(BaseSkill):
                 if action == "volume":
                     vm = re.search(r"(\d+)", t)
                     level = int(vm.group(1)) if vm else None
-                    return {"type": "system", "action": action, "level": level}
+                    asking = re.search(
+                        r"\b(what|whats|what's|current|check|get|how\s+loud)\b", t, re.I
+                    )
+                    down = re.search(r"\b(down|lower|decrease|reduce)\b", t, re.I)
+                    return {
+                        "type": "system",
+                        "action": action,
+                        "level": level,
+                        "query": bool(asking) and level is None,
+                        "delta": -5 if down else 5,
+                    }
                 return {"type": "system", "action": action}
 
         # App commands (spotify play/pause/next etc.)
@@ -614,6 +629,12 @@ class ComputerUseSkill(BaseSkill):
 
         if action == "volume":
             level = context.get("level") if isinstance(context, dict) else None
+            query_level = (
+                bool(context.get("query"))
+                if isinstance(context, dict) and "query" in context
+                else isinstance(context, dict) and "delta" not in context
+            )
+            delta = context.get("delta", 5) if isinstance(context, dict) else 5
             if not IS_WINDOWS:
                 if level is not None:
                     result = subprocess.run(
@@ -624,8 +645,25 @@ class ComputerUseSkill(BaseSkill):
                         check=False,
                     )
                     return f"Volume set to {int(level)}%." if result.returncode == 0 else "Could not set the volume."
-                ok = await asyncio.to_thread(self._backend().volume, 5)
-                return "Volume up." if ok else "Could not change the volume."
+                if query_level:
+                    result = subprocess.run(
+                        ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    if result.returncode == 0:
+                        match = re.search(r"([\d.]+)", result.stdout)
+                        if match:
+                            return f"Volume is at {round(float(match.group(1)) * 100)}%."
+                    return "Could not read the volume."
+                ok = await asyncio.to_thread(self._backend().volume, delta)
+                return (
+                    f"Volume {'down' if delta < 0 else 'up'}."
+                    if ok
+                    else "Could not change the volume."
+                )
             controller = self._get_controller()
             if controller:
                 if level is not None:
@@ -758,6 +796,14 @@ class ComputerUseSkill(BaseSkill):
             from PIL import Image
 
             screenshot = Image.open(io.BytesIO(png))
+
+            # The local model is text-only: sending a base64 screenshot blows
+            # the 4k context. OCR is local, fast, and good enough for "what's
+            # on my screen" / "find X on screen".
+            ocr_result = self._vision_ocr(screenshot, query)
+            if ocr_result:
+                return ocr_result
+            return "I captured the screen but couldn't read any text on it."
         else:
             if pyautogui is None:
                 return "Screen capture is not available on this platform yet."

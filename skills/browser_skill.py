@@ -4,6 +4,7 @@ Browser Skill - Native Windows Playwright Browser Automation
 
 import asyncio
 import os
+import shutil
 import sys
 from typing import Any
 from urllib.parse import quote_plus
@@ -88,7 +89,15 @@ class BrowserSkill(BaseSkill):
                     logger.info("Starting Playwright browser...")
                     cls._playwright = await async_playwright().start()
                     # Launch non-headless by default so user can see what Buddy is doing
-                    cls._browser = await cls._playwright.chromium.launch(headless=False)
+                    launch_args = {"headless": False}
+                    system_browser = (
+                        shutil.which("chromium")
+                        or shutil.which("chromium-browser")
+                        or shutil.which("google-chrome-stable")
+                    )
+                    if os.name != "nt" and system_browser:
+                        launch_args["executable_path"] = system_browser
+                    cls._browser = await cls._playwright.chromium.launch(**launch_args)
                     cls._context = await cls._browser.new_context(
                         viewport={"width": 1280, "height": 800},
                         user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",

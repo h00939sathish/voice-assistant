@@ -1,6 +1,6 @@
 # Buddy - Voice Assistant
 
-A **Windows-only** Python voice assistant with wake word detection, multi-provider LLM routing, MCP tools, and a sarcastic, mood-driven character layer.
+A local-first Python voice assistant with wake word detection, multi-provider LLM routing, MCP tools, and a sarcastic, mood-driven character layer. Runs on Windows and on Linux (Omarchy / Hyprland).
 
 ## AI Assistants: Start Here
 
@@ -20,6 +20,13 @@ This provides recent changes, project status, and development context. Full guid
 - 🔌 **MCP Client + Server** - tools over stdio with dynamic tool discovery
 - ✋ **Barge-in** - interrupt speech mid-response by talking over it
 - 💬 **Character Layer** - GLaDOS-inspired persona: PAD mood model, silent `[emotion:...]` stage directions that tint the orb, proactive remarks in character, and a constitution that bounds the snark
+- 🖥️ **Desktop Control** - launch/focus/close/maximize windows, type text, clipboard, screenshots, notifications, volume and media keys (Hyprland on Linux)
+- 📊 **System Monitor** - CPU, RAM, battery, disk and network at a glance
+- 🔎 **Screen Reading** - OCR for "what's on my screen" and "find X on screen"
+- 🧠 **Memory + Reminders** - persistent facts, search, timers and one-off reminders
+- 🌐 **Web, News and Weather** - DuckDuckGo search (headless Chromium), Google News RSS headlines, current conditions and short forecasts
+
+Google Calendar and Spotify work when their credentials are configured; without them Buddy says so instead of failing silently.
 
 ## Prerequisites
 
