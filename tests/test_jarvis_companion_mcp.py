@@ -83,6 +83,7 @@ def test_jarvis_click_to_talk_autostarts_jarvis_then_retries(monkeypatch):
         return FakeResponse()
 
     monkeypatch.setattr(server.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(server, "_systemd_owns_buddy", lambda: False)
     monkeypatch.setattr(
         server, "_start_jarvis_background", lambda: starts.append(True) or 1234
     )
@@ -93,6 +94,24 @@ def test_jarvis_click_to_talk_autostarts_jarvis_then_retries(monkeypatch):
     assert starts == [True]
     assert len(calls) == 2
     assert "LISTENING" in result
+
+
+def test_jarvis_autostart_skipped_when_systemd_owns_buddy(monkeypatch):
+    server = load_server_module()
+
+    def fake_urlopen(request, timeout):
+        raise urllib.error.URLError("connection refused")
+
+    def fail_start():
+        raise AssertionError("systemd owns Buddy; must not spawn another")
+
+    monkeypatch.setattr(server.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(server, "_systemd_owns_buddy", lambda: True)
+    monkeypatch.setattr(server, "_start_jarvis_background", fail_start)
+
+    result = server.jarvis_click_to_talk()
+
+    assert "jarvis_dashboard_unavailable" in result
 
 
 def test_jarvis_autostart_can_be_disabled(monkeypatch):

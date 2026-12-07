@@ -36,6 +36,28 @@ def _autostart_enabled() -> bool:
     return value not in {"0", "false", "no", "off"}
 
 
+def _systemd_owns_buddy() -> bool:
+    """True when the user systemd unit manages Buddy.
+
+    Autostarting from the MCP server while `buddy.service` is restarting
+    leaves duplicate Buddy processes (and duplicate orbs) fighting over the
+    API and dashboard ports.
+    """
+    if os.name == "nt":
+        return False
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-active", "--quiet", "buddy"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
 def _start_jarvis_background() -> int:
     log_dir = PROJECT_ROOT / "logs"
     log_dir.mkdir(exist_ok=True)
@@ -103,7 +125,7 @@ def _request_json(method: str, endpoint: str, autostart: bool = True) -> dict:
         body.setdefault("status_code", exc.code)
         return body
     except urllib.error.URLError as exc:
-        if autostart and _autostart_enabled():
+        if autostart and _autostart_enabled() and not _systemd_owns_buddy():
             try:
                 pid = _start_jarvis_background()
             except Exception as start_error:
