@@ -5,6 +5,7 @@ Uses PyQt6 for Siri-like Orb Overlay and pystray for System Tray.
 
 import asyncio
 import os
+import re
 import sys
 import threading
 import time
@@ -67,6 +68,7 @@ from config import (
     LOW_MEMORY_UNLOAD_DELAY_SEC,
     MIC_IDLE_RELEASE_AFTER,
     MIN_COMMAND_CONFIDENCE,
+    MIN_COMMAND_CONFIDENCE_IN_SESSION,
     ORB_IDLE_HIDE_AFTER,
     SESSION_ENABLED,
     SESSION_IDLE_TIMEOUT,
@@ -259,6 +261,25 @@ class VoiceAssistant:
             return
         if hasattr(self.stt, "reload_if_needed"):
             threading.Thread(target=self.stt.reload_if_needed, daemon=True).start()
+
+    def _confidence_threshold(self) -> float:
+        """Accept more once the wake word has already proven intent."""
+        return (
+            MIN_COMMAND_CONFIDENCE_IN_SESSION
+            if self._in_session
+            else MIN_COMMAND_CONFIDENCE
+        )
+
+    # Whisper often captures the wake phrase itself once the mic is open.
+    _WAKE_PHRASE = re.compile(
+        r"^\s*(?:hey|hi|ok|okay)\s+(?:jarvis|buddy|assistant)\b[\s,.:;!-]*",
+        re.IGNORECASE,
+    )
+
+    def _strip_wake_phrase(self, text: str) -> str:
+        """Drop a leading wake phrase so it doesn't reach the intent router."""
+        stripped = self._WAKE_PHRASE.sub("", text, count=1).strip()
+        return stripped or text.strip()
 
     def _apply_aliases(self, text: str) -> str:
         lower_text = text.lower().strip()
@@ -665,11 +686,12 @@ class VoiceAssistant:
         text, confidence = self.stt.transcribe(audio_bytes)
         logger.info(f"🗣️ User: {text} ({confidence:.2f})")
 
-        if not text or confidence < MIN_COMMAND_CONFIDENCE:
+        threshold = self._confidence_threshold()
+        if not text or confidence < threshold:
             logger.info(
                 "   🎤 Ignoring low-confidence transcript (%.2f < %.2f)",
                 confidence,
-                MIN_COMMAND_CONFIDENCE,
+                threshold,
             )
             if not self._in_session:
                 self._enter_idle()
@@ -749,6 +771,8 @@ class VoiceAssistant:
         from assistant.skill_response import SkillResponse
 
         user_text = text.strip()
+        if source == "voice":
+            user_text = self._strip_wake_phrase(user_text)
         if not user_text:
             raise ValueError("Text input cannot be empty")
 

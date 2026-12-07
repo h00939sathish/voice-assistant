@@ -105,3 +105,58 @@ async def test_assistant_speech_to_response_pipeline():
         isinstance(e, StateChangeEvent) and e.new_state == "IDLE"
         for e in received_events
     )
+
+
+def _bare_assistant() -> VoiceAssistant:
+    audio = MagicMock(spec=IAudioManager)
+    stt = MagicMock(spec=ISTTProvider)
+    tts = MagicMock(spec=ITTSProvider)
+    llm = MagicMock(spec=ILLMProvider)
+    llm.chat = AsyncMock(return_value="ok")
+    skill_router = MagicMock(spec=SkillRouter)
+    skill_router.route = AsyncMock(return_value="ok")
+    return VoiceAssistant(
+        audio=audio,
+        stt=stt,
+        tts=tts,
+        llm=llm,
+        skill_router=skill_router,
+        event_bus=EventBus(persist=False),
+    )
+
+
+def test_strip_wake_phrase_drops_leading_wake_words():
+    assistant = _bare_assistant()
+
+    assert assistant._strip_wake_phrase("Hey Jarvis, open foot") == "open foot"
+    assert (
+        assistant._strip_wake_phrase("Okay Buddy: what time is it")
+        == "what time is it"
+    )
+    assert assistant._strip_wake_phrase("open foot") == "open foot"
+    # A bare wake phrase must not become an empty command.
+    assert assistant._strip_wake_phrase("Hey Jarvis") == "Hey Jarvis"
+
+
+@pytest.mark.asyncio
+async def test_voice_turn_strips_wake_phrase_before_routing():
+    assistant = _bare_assistant()
+
+    await assistant._handle_user_text(
+        "Hey Jarvis, what is my volume", confidence=0.42, source="voice"
+    )
+
+    routed_text = assistant.skill_router.route.await_args.args[0]
+    assert routed_text == "what is my volume"
+
+
+def test_in_session_voice_uses_relaxed_confidence_threshold():
+    from config import MIN_COMMAND_CONFIDENCE, MIN_COMMAND_CONFIDENCE_IN_SESSION
+
+    assistant = _bare_assistant()
+
+    assistant._in_session = False
+    assert assistant._confidence_threshold() == MIN_COMMAND_CONFIDENCE
+
+    assistant._in_session = True
+    assert assistant._confidence_threshold() == MIN_COMMAND_CONFIDENCE_IN_SESSION

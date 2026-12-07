@@ -91,6 +91,11 @@ MIN_SPEECH_DURATION_MS = int(
     os.getenv("MIN_SPEECH_DURATION_MS", "250")
 )  # Minimum speech to accept
 MIN_COMMAND_CONFIDENCE = float(os.getenv("MIN_COMMAND_CONFIDENCE", "0.55"))
+# A wake-word turn is explicit intent. Whisper's average confidence on short
+# commands is often 0.4-0.5, so accept more once the wake word has fired.
+MIN_COMMAND_CONFIDENCE_IN_SESSION = float(
+    os.getenv("MIN_COMMAND_CONFIDENCE_IN_SESSION", "0.35")
+)
 
 # Session mode (continuous voice chat)
 SESSION_ENABLED = os.getenv("SESSION_ENABLED", "true").strip().lower() == "true"

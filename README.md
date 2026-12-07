@@ -217,6 +217,13 @@ python3.12 -m venv .venv
 - Desktop automation details and phase notes:
   [`docs/plans/2026-12-07-linux-port.md`](docs/plans/2026-12-07-linux-port.md).
 
+### Logs
+
+- Daily file log: `logs/buddy_YYYYMMDD.log` (the name is fixed when the
+  process starts, so a run past midnight keeps writing to that day's file).
+- Service output: `journalctl --user -u buddy -f`.
+- Companion MCP autostart history: `logs/jarvis-companion-autostart.log`.
+
 ## Limitations
 
 - **Windows-first** — Windows extras (system tray, `keyboard` hotkeys, UIA
