@@ -56,6 +56,11 @@ class WebSkill(BaseSkill):
         if m:
             query = m.group(1).strip()
 
+        # The router may hand over "the web for X" after its own parsing.
+        query = re.sub(
+            r"^(?:the\s+)?web\s+(?:for\s+)?", "", query, flags=re.I
+        ).strip()
+
         if not query:
             return "What would you like me to search for?"
 

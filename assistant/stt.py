@@ -71,19 +71,31 @@ class SpeechToText(ISTTProvider):
             except Exception as e:
                 logger.error(f"   ❌ Whisper load failed: {e}")
 
-            # 2. Load Silero VAD (Safe Mode: pure torch)
+            # 2. Load Silero VAD. Prefer the installed silero-vad package so
+            # startup never hits torch.hub (no network, no trust prompt).
             try:
-                self.vad_model, self.vad_utils = torch.hub.load(
-                    repo_or_dir="snakers4/silero-vad",
-                    model="silero_vad",
-                    force_reload=False,
-                    onnx=False,
-                )
-                self.vad_model.to("cpu")
-                logger.info("   ✅ Silero VAD loaded (Safe Mode)")
+                from silero_vad import load_silero_vad
+
+                self.vad_model = load_silero_vad(onnx=False)
+                self.vad_utils = None
+                logger.info("   ✅ Silero VAD loaded (silero-vad package)")
             except Exception as e:
-                print(f"   ⚠️ Silero VAD failed ({e}). Switching to Energy Fallback.")
-                self.vad_model = None  # Trigger Energy Fallback in listen logic
+                try:
+                    self.vad_model, self.vad_utils = torch.hub.load(
+                        repo_or_dir="snakers4/silero-vad",
+                        model="silero_vad",
+                        force_reload=False,
+                        onnx=False,
+                        trust_repo=True,
+                    )
+                    self.vad_model.to("cpu")
+                    logger.info("   ✅ Silero VAD loaded (torch.hub)")
+                except Exception as hub_error:
+                    print(
+                        f"   ⚠️ Silero VAD failed ({e}; {hub_error}). "
+                        "Switching to Energy Fallback."
+                    )
+                    self.vad_model = None  # Trigger Energy Fallback in listen logic
 
             self._is_loaded = True
 

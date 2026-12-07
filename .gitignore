@@ -56,13 +56,11 @@ backups/
 Thumbs.db
 .gitnexus
 
-# Runtime data (database files created during use)
+# Runtime data and secrets (never commit; the Spotify cache is a file)
 data/*.db
 data/*.jsonl
-
-# Secrets (never commit)
 data/api_token
+.spotify_cache
 
 # Cache
-.spotify_cache/
 .superpowers/

@@ -3,8 +3,12 @@ Add or remove Buddy from Windows Startup
 """
 
 import sys
-import winreg
 from pathlib import Path
+
+try:
+    import winreg
+except ImportError:  # non-Windows platforms
+    winreg = None
 
 
 def get_script_path():

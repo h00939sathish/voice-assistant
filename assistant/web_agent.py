@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import os
+import shutil
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -183,6 +185,16 @@ class WebAgent:
                 # Remove empty args
                 launch_args["args"] = [a for a in launch_args["args"] if a]
 
+                # Playwright's bundled Chromium may not be downloadable on
+                # Linux. Fall back to a system Chromium so web search works.
+                system_browser = (
+                    shutil.which("chromium")
+                    or shutil.which("chromium-browser")
+                    or shutil.which("google-chrome-stable")
+                )
+                if os.name != "nt" and system_browser:
+                    launch_args["executable_path"] = system_browser
+
                 # Launch browser
                 _playwright_browser = await _playwright.chromium.launch(**launch_args)
 
@@ -317,63 +329,62 @@ class WebAgent:
         if not await self.initialize():
             return []
 
-        page = await self.navigate(f"https://duckduckgo.com/?q={query}")
-        if not page:
-            return []
+        # navigate() is an async context manager, not a coroutine.
+        async with self.navigate(f"https://duckduckgo.com/?q={query}") as page:
+            if not page:
+                return []
 
-        try:
-            self.active_tasks += 1
-
-            # Wait for results with proper selector
-            await page.wait_for_selector('article[data-testid="result"]', timeout=10000)
-
-            results = []
-            articles = await page.query_selector_all('article[data-testid="result"]')
-
-            for article in articles[:num_results]:
-                try:
-                    # DuckDuckGo structure (updated 2024)
-                    link_elem = await article.query_selector(
-                        'a[data-testid="result-title-a"]'
-                    )
-                    snippet_elem = await article.query_selector(
-                        'div[data-result="snippet"]'
-                    )
-
-                    if link_elem:
-                        title = await link_elem.inner_text()
-                        url = await link_elem.get_attribute("href")
-                        snippet = (
-                            await snippet_elem.inner_text() if snippet_elem else ""
-                        )
-
-                        results.append(
-                            {
-                                "title": title.strip(),
-                                "url": url,
-                                "snippet": snippet.strip()[:200],
-                            }
-                        )
-                except Exception as e:
-                    logger.debug(f"Failed to parse result: {e}")
-                    continue
-
-            await page.close()
-            self.stats["browser_searches"] += 1
-            self.stats["tasks_completed"] += 1
-
-            logger.info(f"✅ Browser search found {len(results)} results")
-            return results
-
-        except Exception as e:
-            logger.error(f"Browser search failed: {e}")
             try:
-                await page.close()
-            except Exception:
-                pass
-            return []
-        finally:
-            self.active_tasks -= 1
+                self.active_tasks += 1
+                self.stats["browser_searches"] += 1
+                self.stats["tasks_completed"] += 1
+
+                # Wait for results with proper selector
+                await page.wait_for_selector(
+                    'article[data-testid="result"]', timeout=10000
+                )
+
+                results = []
+                articles = await page.query_selector_all(
+                    'article[data-testid="result"]'
+                )
+
+                for article in articles[:num_results]:
+                    try:
+                        # DuckDuckGo structure (updated 2024)
+                        link_elem = await article.query_selector(
+                            'a[data-testid="result-title-a"]'
+                        )
+                        snippet_elem = await article.query_selector(
+                            'div[data-result="snippet"]'
+                        )
+
+                        if link_elem:
+                            title = await link_elem.inner_text()
+                            url = await link_elem.get_attribute("href")
+                            snippet = (
+                                await snippet_elem.inner_text() if snippet_elem else ""
+                            )
+
+                            results.append(
+                                {
+                                    "title": title.strip(),
+                                    "url": url,
+                                    "snippet": snippet.strip()[:200],
+                                }
+                            )
+                    except Exception as e:
+                        logger.debug(f"Failed to parse result: {e}")
+                        continue
+
+                logger.info(f"✅ Browser search found {len(results)} results")
+                return results
+
+            except Exception as e:
+                logger.error(f"Browser search failed: {e}")
+                return []
+            finally:
+                self.active_tasks -= 1
 
     # ========== NAVIGATION & OTHER METHODS ==========
 

@@ -4,8 +4,12 @@ System Tray Icon - Background management
 
 import os
 import sys
-import winreg
 from pathlib import Path
+
+try:
+    import winreg
+except ImportError:  # non-Windows platforms
+    winreg = None
 
 import pystray
 from PIL import Image, ImageDraw
@@ -17,6 +21,8 @@ def get_script_path():
 
 def is_in_startup():
     """Check if Buddy is in startup"""
+    if winreg is None:
+        return False
     key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
     try:
         key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ)
@@ -33,6 +39,9 @@ def is_in_startup():
 
 def toggle_startup():
     """Toggle startup setting"""
+    if winreg is None:
+        print("Startup toggle is only supported on Windows")
+        return False
     key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
     value_name = "BuddyAssistant"
     value = f'"{sys.executable}" "{get_script_path()}"'

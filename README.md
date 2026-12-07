@@ -1,6 +1,6 @@
 # Buddy - Voice Assistant
 
-A **Windows-only** Python voice assistant with wake word detection, multi-provider LLM routing, MCP tools, and a friendly personality.
+A local-first Python voice assistant with wake word detection, multi-provider LLM routing, MCP tools, and a sarcastic, mood-driven character layer. Runs on Windows and on Linux (Omarchy / Hyprland).
 
 ## AI Assistants: Start Here
 
@@ -14,12 +14,19 @@ This provides recent changes, project status, and development context. Full guid
 
 - 🎤 **Wake Word Detection** - "Hey Jarvis" using openWakeWord
 - 🗣️ **VAD-based Listening** - Silero VAD detects when you stop speaking
-- 🧠 **Multi-provider LLM Router** - 8 providers (Ollama, LM Studio, Groq, NVIDIA, Gemini, OpenRouter, OpenCode, FreeLLMAPI) with automatic fallback chain
+- 🧠 **Multi-provider LLM Router** - 9 providers (Ollama, LM Studio, Groq, NVIDIA, Gemini, OpenRouter, OpenCode, FreeLLMAPI, Antigravity ACP) with automatic fallback chain
 - 🔊 **Streaming TTS Cascade** - ElevenLabs → edge-tts → Piper → pyttsx3 offline fallback
 - 🛡️ **Authority Gate** - risk-level approval for tool execution with a SQLite audit trail
 - 🔌 **MCP Client + Server** - tools over stdio with dynamic tool discovery
 - ✋ **Barge-in** - interrupt speech mid-response by talking over it
-- 💬 **Friendly Personality** - Warm, conversational assistant
+- 💬 **Character Layer** - GLaDOS-inspired persona: PAD mood model, silent `[emotion:...]` stage directions that tint the orb, proactive remarks in character, and a constitution that bounds the snark
+- 🖥️ **Desktop Control** - launch/focus/close/maximize windows, type text, clipboard, screenshots, notifications, volume and media keys (Hyprland on Linux)
+- 📊 **System Monitor** - CPU, RAM, battery, disk and network at a glance
+- 🔎 **Screen Reading** - OCR for "what's on my screen" and "find X on screen"
+- 🧠 **Memory + Reminders** - persistent facts, search, timers and one-off reminders
+- 🌐 **Web, News and Weather** - DuckDuckGo search (headless Chromium), Google News RSS headlines, current conditions and short forecasts
+
+Google Calendar and Spotify work when their credentials are configured; without them Buddy says so instead of failing silently.
 
 ## Prerequisites
 
@@ -50,6 +57,7 @@ pip install -r requirements.txt
 # LLM Settings
 GEMINI_API_KEY=your_api_key_here
 OLLAMA_MODELS=phi4-mini:latest,qwen3.5:4b-q4_K_M
+OLLAMA_DISABLE_THINKING=true  # skip thinking traces; required for voice latency
 WHISPER_MODEL=base
 LLM_PRIORITY_MODE=local_first  # local_first | cloud_first | online_only
 
@@ -65,6 +73,14 @@ AUDIO_INPUT_DEVICE=auto  # follows Windows default, or pin by index/name like Ai
 # VAD (0.3-0.9, higher = less sensitive to background noise)
 VAD_THRESHOLD=0.6
 SILENCE_DURATION_MS=2000
+
+# Character (0.0-1.0; the constitution clamps out-of-range values)
+PERSONALITY_SNARK_LEVEL=0.7
+PERSONALITY_VERBOSITY=0.35
+PERSONALITY_FORMALITY=0.15
+PERSONALITY_TECHNICAL_DEPTH=0.5
+# Mood survives restarts; point elsewhere or empty the value to disable
+PERSONALITY_STATE_PATH=~/.local/state/buddy/personality.json
 ```
 
 ### Configuration Tuning
@@ -81,6 +97,11 @@ SILENCE_DURATION_MS=2000
 | `VAD_THRESHOLD` | 0.6 | 0.3-0.9 | Higher = less sensitive to noise |
 | `SILENCE_DURATION_MS` | 2000 | 500-5000 | Silent duration to stop listening |
 | `LLM_PRIORITY_MODE` | local_first | local_first/cloud_first/online_only | LLM preference order |
+| `PERSONALITY_SNARK_LEVEL` | 0.7 | 0.3-1.0 | How far the character leans into the persona |
+| `PERSONALITY_VERBOSITY` | 0.35 | 0.0-1.0 | Response length target; low keeps replies terse |
+| `PERSONALITY_FORMALITY` | 0.15 | 0.0-0.7 | Registers the character avoids slang |
+| `PERSONALITY_TECHNICAL_DEPTH` | 0.5 | 0.0-1.0 | How much technical detail it volunteers |
+| `PERSONALITY_STATE_PATH` | `~/.local/state/buddy/personality.json` | path/empty | Where mood is persisted; empty = memory only |
 
 ## Usage
 
@@ -97,7 +118,7 @@ Windows-only desktop app (`python main.py`). Voice pipeline, in-process:
 ```
 mic → openWakeWord ("Hey Jarvis")
     → faster-whisper STT
-    → LLMRouter (8 providers with fallback chain)
+    → LLMRouter (9 providers with fallback chain)
     → SkillRouter / MCP tools (dynamic tool discovery)
     → AuthorityGate (risk levels + SQLite audit trail)
     → streaming TTS cascade (ElevenLabs → edge-tts → Piper → pyttsx3)
@@ -164,9 +185,80 @@ Use these for reliable daily usage:
 .\briefing.ps1
 ```
 
+## Linux (Omarchy / Hyprland)
+
+Buddy also runs on Arch + Hyprland. The Windows path is untouched; Linux uses
+`assistant/platform/hyprland.py` for apps, windows, typing, clipboard,
+screenshots, notifications, volume and media.
+
+```bash
+# one-time setup (Python 3.12 venv)
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements-linux.txt
+
+# preflight: audio, ollama model, wake word, TTS, desktop tools
+.venv/bin/python scripts/doctor.py
+
+# run with the orb, no system tray (Wayland has no tray host)
+.venv/bin/python main.py --no-tray
+
+# run without any UI
+.venv/bin/python main.py --headless
+```
+
+- The orb runs through XWayland so it can position itself. A Hyprland rule in
+  `~/.config/hypr/buddy.lua` keeps it floating, pinned and out of focus.
+- `systemctl --user enable --now buddy` starts it with the graphical session
+  (`~/.config/systemd/user/buddy.service`).
+- `SUPER + ALT + J` triggers a listening turn (`~/.local/bin/buddy-wake`); the
+  “hey jarvis” wake word works hands-free.
+- Add `OLLAMA_MODELS=buddy-qwen4b`, `OLLAMA_DISABLE_THINKING=true` and
+  `WHISPER_DEVICE=cpu` to `.env` for the local Qwen setup.
+- Desktop automation details and phase notes:
+  [`docs/plans/2026-12-07-linux-port.md`](docs/plans/2026-12-07-linux-port.md).
+
+### Antigravity hybrid brain (optional)
+
+Buddy can use an Antigravity subscription as a second brain while keeping Qwen
+local for fast turns and every desktop action.
+
+```bash
+# 1. sign in once (browser flow)
+agy
+
+# 2. enable the hybrid route in .env
+AGY_ENABLED=true
+AGY_MODE=complex          # complex | always | off
+AGY_THOUGHT_LEVEL=low     # low | medium | high
+```
+
+- `AGY_MODE=complex` sends complex, answer-only questions (why/explain/how,
+  comparisons) to Antigravity first and falls back to Qwen. `always` sends every
+  answer-only turn there; `off` disables it.
+- Desktop and tool commands never go to Antigravity. Buddy still executes those
+  through its local skill router and Authority Gate.
+- On first use Buddy writes its persona to
+  `~/.gemini/config/agents/buddy/agent.md` and opens an ACP session with
+  `agy acp --agent buddy`. The session is kept warm after startup, so measured
+  turn latency is roughly 2.5-4 s instead of paying process startup each time.
+- A complex turn costs Antigravity quota; run `agy usage` to check the weekly
+  and five-hour limits. If Antigravity is signed out or fails, Buddy pauses it
+  and answers with Qwen instead.
+- This uses the supported ACP interface. Do not wrap `agy --print` or reuse its
+  OAuth credentials from another application.
+
+### Logs
+
+- Daily file log: `logs/buddy_YYYYMMDD.log` (the name is fixed when the
+  process starts, so a run past midnight keeps writing to that day's file).
+- Service output: `journalctl --user -u buddy -f`.
+- Companion MCP autostart history: `logs/jarvis-companion-autostart.log`.
+
 ## Limitations
 
-- **Windows only** — relies on the `keyboard` hotkey library, `pywinauto`, `pyttsx3`, and Windows default-audio handling; no macOS/Linux support.
+- **Windows-first** — Windows extras (system tray, `keyboard` hotkeys, UIA
+  automation) are Windows-only. Linux uses the Hyprland backend instead; the
+  system tray is skipped and the orb runs under XWayland.
 - Dashboard Memory panel currently shows only the configured user name; projects/recent/pinned are placeholders (`dashboard/app.py` `/api/memory`).
 - Dashboard Active Model panel's context/latency/token stats are not wired yet (shown as "—").
 - Piper TTS is skipped unless `PIPER_VOICE_PATH` (and Piper config) are set in `.env`.

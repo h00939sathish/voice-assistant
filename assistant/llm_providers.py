@@ -12,6 +12,7 @@ from google import genai
 from groq import Groq
 from openai import OpenAI
 
+from assistant.agy_provider import AgyProvider
 from config import (
     FREELLMAPI_API_KEY,
     FREELLMAPI_BASE_URL,
@@ -20,6 +21,7 @@ from config import (
     LMSTUDIO_HOST,
     LMSTUDIO_MODEL,
     NVIDIA_MODEL,
+    OLLAMA_DISABLE_THINKING,
     OLLAMA_KEEP_ALIVE,
     OLLAMA_MODEL,
     OLLAMA_MODELS,
@@ -202,6 +204,7 @@ class ProviderRegistry:
         self.openrouter = OpenRouterProvider()
         self.opencode = OpenCodeProvider()
         self.freellmapi = FreeLLMAPIProvider()
+        self.agy = AgyProvider()
         self._last_health_results: list[dict[str, Any]] = []
 
     def get_last_health_results(self) -> list[dict[str, Any]]:
@@ -223,6 +226,13 @@ class ProviderRegistry:
                 "local": True,
                 "latency": "fast",
                 "reasoning": "medium",
+            },
+            {
+                "name": "Agy",
+                "provider": self.agy,
+                "local": False,
+                "latency": "slow",
+                "reasoning": "high",
             },
             {
                 "name": "OpenCode",
@@ -463,6 +473,7 @@ async def _chat_ollama_with_model(
             messages=messages,
             tools=available_tools if available_tools else None,
             keep_alive=provider._keep_alive,
+            **({"think": False} if OLLAMA_DISABLE_THINKING else {}),
         )
 
         message = response["message"]
@@ -1024,7 +1035,8 @@ async def stream_ollama(provider, messages, tools=None):
             model=model_name,
             messages=messages,
             stream=True,
-            options={"temperature": 0.7}
+            options={"temperature": 0.7},
+            **({"think": False} if OLLAMA_DISABLE_THINKING else {}),
         )
 
         for chunk in response_stream:

@@ -62,14 +62,20 @@ OWW_INFERENCE_FRAMEWORK = os.getenv("OWW_INFERENCE_FRAMEWORK", "tflite")
 # STT settings (faster-whisper)
 # Use "tiny" to save ~300MB RAM vs "base". Accuracy is nearly identical for short commands.
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "tiny")
-try:
-    import torch
+# Keep the GPU for the LLM by default on hybrid machines; override with
+# WHISPER_DEVICE=cuda when the model comfortably fits in VRAM.
+WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "").strip().lower()
+if not WHISPER_DEVICE:
+    try:
+        import torch
 
-    WHISPER_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-except ImportError:
-    WHISPER_DEVICE = "cpu"
+        WHISPER_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        WHISPER_DEVICE = "cpu"
 
-WHISPER_COMPUTE_TYPE = "float16" if WHISPER_DEVICE == "cuda" else "int8"
+WHISPER_COMPUTE_TYPE = os.getenv(
+    "WHISPER_COMPUTE_TYPE", "float16" if WHISPER_DEVICE == "cuda" else "int8"
+)
 
 # VAD settings (Silero)
 VAD_THRESHOLD = float(
@@ -85,6 +91,11 @@ MIN_SPEECH_DURATION_MS = int(
     os.getenv("MIN_SPEECH_DURATION_MS", "250")
 )  # Minimum speech to accept
 MIN_COMMAND_CONFIDENCE = float(os.getenv("MIN_COMMAND_CONFIDENCE", "0.55"))
+# A wake-word turn is explicit intent. Whisper's average confidence on short
+# commands is often 0.4-0.5, so accept more once the wake word has fired.
+MIN_COMMAND_CONFIDENCE_IN_SESSION = float(
+    os.getenv("MIN_COMMAND_CONFIDENCE_IN_SESSION", "0.35")
+)
 
 # Session mode (continuous voice chat)
 SESSION_ENABLED = os.getenv("SESSION_ENABLED", "true").strip().lower() == "true"
@@ -131,6 +142,34 @@ DYNAMIC_TOOL_DISCOVERY_TOP_K = int(os.getenv("DYNAMIC_TOOL_DISCOVERY_TOP_K", "8"
 FREELLMAPI_API_KEY = os.getenv("FREELLMAPI_API_KEY", "")
 FREELLMAPI_BASE_URL = os.getenv("FREELLMAPI_BASE_URL", "http://127.0.0.1:3001/v1")
 FREELLMAPI_MODEL = os.getenv("FREELLMAPI_MODEL", "auto")
+
+# Antigravity ACP (hybrid cloud brain)
+# AGY_MODE: "off" | "complex" (complex answer-only turns lead with agy,
+# local Qwen is the fallback) | "always" (every answer-only turn leads with agy)
+AGY_ENABLED = os.getenv("AGY_ENABLED", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+AGY_MODE = os.getenv("AGY_MODE", "complex").strip().lower()
+if AGY_MODE not in {"off", "complex", "always"}:
+    AGY_MODE = "complex"
+AGY_BIN = os.getenv("AGY_BIN", "agy")
+AGY_AGENT = os.getenv("AGY_AGENT", "buddy")
+AGY_AGENT_DIR = os.path.expanduser(
+    os.getenv("AGY_AGENT_DIR", "~/.gemini/config/agents")
+)
+AGY_WORKSPACE = os.path.expanduser(
+    os.getenv("AGY_WORKSPACE", "~/.local/share/buddy/agy")
+)
+AGY_THOUGHT_LEVEL = os.getenv("AGY_THOUGHT_LEVEL", "low").strip().lower()
+AGY_TIMEOUT = float(os.getenv("AGY_TIMEOUT", "20"))
+AGY_OFFLINE_COOLDOWN = int(os.getenv("AGY_OFFLINE_COOLDOWN", "600"))
+AGY_INSTALL_AGENT = os.getenv("AGY_INSTALL_AGENT", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
 
 # LM Studio settings (local OpenAI-compatible API)
 LMSTUDIO_HOST = os.getenv("LMSTUDIO_HOST", "http://localhost:1234/v1")
@@ -187,6 +226,17 @@ MCP_SERVERS = {
 # Assistant personality
 ASSISTANT_NAME = "Buddy"
 
+# Character knobs (0.0–1.0 unless noted). The constitution clamps these, so a
+# value outside range is safe but visibly inert.
+PERSONALITY_SNARK_LEVEL = float(os.getenv("PERSONALITY_SNARK_LEVEL", "0.7"))
+PERSONALITY_VERBOSITY = float(os.getenv("PERSONALITY_VERBOSITY", "0.35"))
+PERSONALITY_FORMALITY = float(os.getenv("PERSONALITY_FORMALITY", "0.15"))
+PERSONALITY_TECHNICAL_DEPTH = float(os.getenv("PERSONALITY_TECHNICAL_DEPTH", "0.5"))
+# Mood survives restarts; set to "" to keep it in memory only.
+PERSONALITY_STATE_PATH = os.getenv(
+    "PERSONALITY_STATE_PATH", "~/.local/state/buddy/personality.json"
+)
+
 # Dashboard / user identity
 USER_NAME = os.getenv("USER_NAME", "sir")
 
@@ -221,6 +271,15 @@ MIC_IDLE_RELEASE_AFTER = float(os.getenv("MIC_IDLE_RELEASE_AFTER", "6.0"))
 LOW_MEMORY_MODE = os.getenv("LOW_MEMORY_MODE", "false").lower() in {"1", "true", "yes"}
 LOW_MEMORY_UNLOAD_DELAY_SEC = float(os.getenv("LOW_MEMORY_UNLOAD_DELAY_SEC", "2.0"))
 OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "0s" if LOW_MEMORY_MODE else "5m")
+# Hybrid-reasoning models (qwen3.5, deepseek-r1, gpt-oss, ...) emit a long thinking
+# trace before the answer. On local hardware that costs tens of seconds per turn,
+# which is unusable for voice. think=false asks the server for the answer only;
+# models without thinking support simply ignore it.
+OLLAMA_DISABLE_THINKING = os.getenv("OLLAMA_DISABLE_THINKING", "true").lower() in {
+    "1",
+    "true",
+    "yes",
+}
 
 # Long-term Memory Settings
 ENABLE_LONG_TERM_MEMORY = True

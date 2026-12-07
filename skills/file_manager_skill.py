@@ -103,25 +103,50 @@ class FileManagerSkill(BaseSkill):
         if "my" in query:
             query = query.replace("my", "").strip()
 
-        search_root = Path.home()
-        # Limit search depth / locations for performance
-        results = []
+        # Optional explicit location: "find notes.txt in ~/projects"
+        explicit_root = None
+        location = re.search(r"^(.*?)\s+in\s+(.+)$", query, re.I)
+        if location:
+            query = location.group(1).strip()
+            hint = location.group(2).strip().strip("'\"")
+            candidate = Path(hint).expanduser()
+            if not candidate.is_absolute():
+                candidate = Path.home() / hint
+            if candidate.exists():
+                explicit_root = candidate
 
+        roots = (
+            [explicit_root]
+            if explicit_root
+            else [
+                Path.home() / "Documents",
+                Path.home() / "Desktop",
+                Path.home() / "Downloads",
+            ]
+        )
+
+        results = []
+        excluded = {
+            ".venv",
+            ".git",
+            "node_modules",
+            "__pycache__",
+            ".cache",
+            ".pytest_cache",
+        }
         try:
-            # Quick search in Documents and Desktop first
-            for root in [
-                search_root / "Documents",
-                search_root / "Desktop",
-                search_root / "Downloads",
-            ]:
-                if root.exists():
-                    found = list(root.rglob(f"*{query}*"))
-                    results.extend(found[:5])  # limit 5 per root
+            for root in roots:
+                if root and root.exists():
+                    found = [
+                        p
+                        for p in root.rglob(f"*{query}*")
+                        if not excluded.intersection(p.parts)
+                    ]
+                    results.extend(found[:10])
 
             if not results:
-                return (
-                    f"I couldn't find any file matching '{query}' in your main folders."
-                )
+                where = explicit_root if explicit_root else "your main folders"
+                return f"I couldn't find any file matching '{query}' in {where}."
 
             response = "I found these files:\n" + "\n".join(
                 [f"- {str(f)}" for f in set(results)]

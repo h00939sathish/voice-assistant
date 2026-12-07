@@ -6,6 +6,8 @@ Integrates with existing browser_skill but adds desktop-level control.
 """
 
 import logging
+import os
+import shutil
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +65,15 @@ class BrowserAutomation:
 
         if self._browser is None:
             self._playwright = await async_playwright().start()
-            self._browser = await self._playwright.chromium.launch(
-                headless=self._headless
+            launch_args = {"headless": self._headless}
+            system_browser = (
+                shutil.which("chromium")
+                or shutil.which("chromium-browser")
+                or shutil.which("google-chrome-stable")
             )
+            if os.name != "nt" and system_browser:
+                launch_args["executable_path"] = system_browser
+            self._browser = await self._playwright.chromium.launch(**launch_args)
             self._context = await self._browser.new_context(
                 viewport={"width": 1280, "height": 800},
                 user_agent=self._user_agent,

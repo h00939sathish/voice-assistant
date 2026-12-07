@@ -102,6 +102,69 @@ class TestLLMRouterDecisionMethods:
             assert result == "complex"
             mock_determine.assert_called_once()
 
+    def test_agy_leads_only_complex_turns_in_complex_mode(self, router, monkeypatch):
+        monkeypatch.setattr("assistant.llm_router.AGY_MODE", "complex")
+        assert router._should_lead_with_agy("complex") is True
+        assert router._should_lead_with_agy("fast") is False
+
+    def test_agy_leads_every_turn_in_always_mode(self, router, monkeypatch):
+        monkeypatch.setattr("assistant.llm_router.AGY_MODE", "always")
+        assert router._should_lead_with_agy("fast") is True
+        assert router._should_lead_with_agy("complex") is True
+
+    def test_agy_never_leads_when_off(self, router, monkeypatch):
+        monkeypatch.setattr("assistant.llm_router.AGY_MODE", "off")
+        assert router._should_lead_with_agy("complex") is False
+
+    def test_agy_eligible_for_conversational_single_tool_turn(self, router):
+        assert router._agy_eligible(
+            "Why is the sky blue? Two sentences.", "single_tool"
+        )
+        assert router._agy_eligible("Explain TCP and UDP.", "single_tool")
+
+    def test_agy_rejects_desktop_actions(self, router):
+        assert not router._agy_eligible("Open firefox for me.", "single_tool")
+        assert not router._agy_eligible("Search for a recipe.", "single_tool")
+        assert not router._agy_eligible(
+            "Open the browser and then search for news.", "multi_step"
+        )
+
+    def test_agy_rejects_live_data_questions(self, router):
+        assert not router._agy_eligible(
+            "Compare the weather in London and Paris.", "single_tool"
+        )
+        assert not router._agy_eligible("What is on my calendar?", "single_tool")
+
+
+@pytest.mark.asyncio
+async def test_complex_turn_falls_back_to_local_when_agy_fails(monkeypatch):
+    from assistant import agy_provider
+
+    monkeypatch.setattr(agy_provider, "AGY_ENABLED", True)
+    monkeypatch.setattr(agy_provider, "AGY_MODE", "complex")
+    monkeypatch.setattr(agy_provider.shutil, "which", lambda _: "/usr/bin/agy")
+    monkeypatch.setattr("assistant.llm_router.AGY_MODE", "complex")
+
+    router = LLMRouter(prefer_local=True)
+    router.fact_extractor = None
+    router._provider_registry.ollama._available = True
+    router._get_all_tools_async = AsyncMock(return_value=[])
+
+    calls = []
+
+    async def fake_call(name, method, user_message, history, tools=None):
+        calls.append(name)
+        return None if name == "Agy" else "local answer"
+
+    router._call_provider = fake_call
+
+    response = await router.chat("Why is the sky blue?")
+    router.close_agy()
+
+    assert response == "local answer"
+    assert calls[0] == "Agy"
+    assert "Ollama" in calls
+
 
 class TestLLMRouterBuildMessages:
     @pytest.fixture
@@ -128,6 +191,17 @@ class TestLLMRouterBuildMessages:
         result = router._build_messages("Hello", history)
         assert len(result) > 2
         assert result[-1]["role"] == "user"
+
+    def test_build_messages_drops_system_turns_from_history(self, router):
+        history = [
+            {"role": "system", "content": "FACT: stale fact"},
+            {"role": "user", "content": "Previous message"},
+            {"role": "assistant", "content": "Previous response"},
+        ]
+        result = router._build_messages("Hello", history)
+        roles = [m["role"] for m in result]
+        assert roles.count("system") == 1
+        assert roles[0] == "system"
 
     def test_should_skip_memory_for_time_query(self, router):
         assert router._should_skip_memory("what time is it") is True

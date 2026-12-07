@@ -5,7 +5,7 @@ Uses PyQt6 for Siri-like Orb Overlay and pystray for System Tray.
 
 import asyncio
 import os
-import random
+import re
 import sys
 import threading
 import time
@@ -49,7 +49,12 @@ from assistant.events import (
 )
 from assistant.health_monitor import get_monitor
 from assistant.logger import get_logger, setup_logger
-from assistant.orb_overlay import OrbOverlay, OrbState
+from assistant.orb_animations import OrbState
+
+try:
+    from assistant.orb_overlay import OrbOverlay
+except ImportError:  # PyQt6 unavailable \u2014 run without the overlay
+    OrbOverlay = None
 from assistant.state_machine import (
     AssistantState,
     explain_invalid_transition,
@@ -63,6 +68,7 @@ from config import (
     LOW_MEMORY_UNLOAD_DELAY_SEC,
     MIC_IDLE_RELEASE_AFTER,
     MIN_COMMAND_CONFIDENCE,
+    MIN_COMMAND_CONFIDENCE_IN_SESSION,
     ORB_IDLE_HIDE_AFTER,
     SESSION_ENABLED,
     SESSION_IDLE_TIMEOUT,
@@ -75,9 +81,36 @@ try:
     from gui.tray import SystemTrayApp
 except ImportError:  # Windows-only system tray (winreg/pystray); headless/CI safe
     SystemTrayApp = None
+from assistant.personality import PersonalityEngine
 from assistant.vad import InterruptionVAD
 
 logger = get_logger("main")
+
+
+class HeadlessUI:
+    """Minimal stand-in for the Qt orb when running without a display."""
+
+    def __init__(self) -> None:
+        self.state = "hidden"
+
+    def start(self) -> None:
+        logger.info("   \U0001f5a5\ufe0f Headless mode \u2014 orb disabled")
+
+    def stop(self) -> None:
+        pass
+
+    def set_state(self, state: str) -> None:
+        self.state = str(state)
+
+    def set_audio_level(self, level: float) -> None:
+        pass
+
+    def set_emotion_tint(self, color) -> None:
+        pass
+
+    def add_message(self, text: str, is_user: bool = False) -> None:
+        prefix = "You" if is_user else "Buddy"
+        print(f"[{prefix}] {text}", flush=True)
 
 
 class VoiceAssistant:
@@ -146,6 +179,7 @@ class VoiceAssistant:
         self.stt = stt
         self.tts = tts
         self.llm = llm
+        self.personality = getattr(llm, "personality", None) or PersonalityEngine()
         self.skill_router = skill_router
         self.bus = event_bus
 
@@ -227,6 +261,25 @@ class VoiceAssistant:
             return
         if hasattr(self.stt, "reload_if_needed"):
             threading.Thread(target=self.stt.reload_if_needed, daemon=True).start()
+
+    def _confidence_threshold(self) -> float:
+        """Accept more once the wake word has already proven intent."""
+        return (
+            MIN_COMMAND_CONFIDENCE_IN_SESSION
+            if self._in_session
+            else MIN_COMMAND_CONFIDENCE
+        )
+
+    # Whisper often captures the wake phrase itself once the mic is open.
+    _WAKE_PHRASE = re.compile(
+        r"^\s*(?:hey|hi|ok|okay)\s+(?:jarvis|buddy|assistant)\b[\s,.:;!-]*",
+        re.IGNORECASE,
+    )
+
+    def _strip_wake_phrase(self, text: str) -> str:
+        """Drop a leading wake phrase so it doesn't reach the intent router."""
+        stripped = self._WAKE_PHRASE.sub("", text, count=1).strip()
+        return stripped or text.strip()
 
     def _apply_aliases(self, text: str) -> str:
         lower_text = text.lower().strip()
@@ -330,7 +383,7 @@ class VoiceAssistant:
         )
         self._sync_background_components()
 
-        self.proactive_engine = init_proactive_engine()
+        self.proactive_engine = init_proactive_engine(self.personality)
         if self.proactive_engine and hasattr(self.proactive_engine, "memory_system"):
             self.proactive_engine.memory_system = self.long_term_memory
 
@@ -354,6 +407,22 @@ class VoiceAssistant:
         )
 
         self._start_keyboard_listener()
+        self._warm_agy_async()
+
+    def _warm_agy_async(self) -> None:
+        """Open the Antigravity session in the background after startup."""
+        warmup = getattr(self.llm, "warmup_agy", None)
+        if not callable(warmup) or not self._loop or not self._loop.is_running():
+            return
+
+        async def _warm() -> None:
+            await asyncio.sleep(2.0)
+            try:
+                await warmup()
+            except Exception as e:
+                logger.debug(f"Antigravity warmup skipped: {e}")
+
+        asyncio.run_coroutine_threadsafe(_warm(), self._loop)
 
     def _transition(self, new_state: AssistantState) -> None:
         if self.state != new_state:
@@ -440,22 +509,12 @@ class VoiceAssistant:
     def _enter_idle(self):
         self._followup_count = 0
         self._idle_since = time.time()
+        self.personality.save()
         self._transition(AssistantState.IDLE)
-
-    _GREETINGS = [
-        "Yes?",
-        "How can I help?",
-        "I'm listening",
-        "Go ahead",
-        "What's up?",
-        "Tell me",
-        "I'm here",
-        "Ready when you are",
-    ]
 
     async def _greet_and_listen(self):
         self._play_ding()
-        greeting = random.choice(self._GREETINGS)
+        greeting = self.personality.greeting()
         if self.orb:
             self.orb.set_state(OrbState.WAKE.value)
         self._transition(AssistantState.SPEAKING)
@@ -643,11 +702,12 @@ class VoiceAssistant:
         text, confidence = self.stt.transcribe(audio_bytes)
         logger.info(f"🗣️ User: {text} ({confidence:.2f})")
 
-        if not text or confidence < MIN_COMMAND_CONFIDENCE:
+        threshold = self._confidence_threshold()
+        if not text or confidence < threshold:
             logger.info(
                 "   🎤 Ignoring low-confidence transcript (%.2f < %.2f)",
                 confidence,
-                MIN_COMMAND_CONFIDENCE,
+                threshold,
             )
             if not self._in_session:
                 self._enter_idle()
@@ -709,14 +769,30 @@ class VoiceAssistant:
             self._in_session = False
             self._enter_idle()
 
+    def _tint_orb(self) -> None:
+        """Colour the orb with the current emotional state, if it can show it."""
+        if not self.orb:
+            return
+        setter = getattr(self.orb, "set_emotion_tint", None)
+        if setter is None:
+            return
+        try:
+            setter(self.personality.orb_color())
+        except Exception as e:  # GUI is optional; never break the turn for it
+            logger.debug(f"Orb tint unavailable: {e}")
+
     async def _handle_user_text(
         self, text: str, confidence: float = 1.0, source: str = "text"
     ) -> tuple[str, bool]:
         from assistant.skill_response import SkillResponse
 
         user_text = text.strip()
+        if source == "voice":
+            user_text = self._strip_wake_phrase(user_text)
         if not user_text:
             raise ValueError("Text input cannot be empty")
+
+        self.personality.note_user_turn(user_text)
 
         self.bus.publish(
             TranscriptionEvent(text=user_text, confidence=confidence, source=source)
@@ -740,6 +816,9 @@ class VoiceAssistant:
             final_text = response_text.text
             should_continue = response_text.continue_listening
             is_skill = True
+
+        final_text = self.personality.note_response(final_text)
+        self._tint_orb()
 
         if not should_continue:
             should_continue = self._should_continue_listening(final_text)
@@ -806,6 +885,7 @@ class VoiceAssistant:
     def shutdown(self) -> None:
         logger.info("🛑 Shutting down...")
         self._running = False
+        self.personality.save(min_interval=0.0)
 
         try:
             from skills.mcp_skill import MCPSkill
@@ -827,6 +907,11 @@ class VoiceAssistant:
             logger.warning(f"Failed to cleanup MCPSkill: {e}")
 
         self._cancel_stt_unload()
+        if hasattr(self.llm, "close_agy"):
+            try:
+                self.llm.close_agy()
+            except Exception as e:
+                logger.debug(f"Antigravity shutdown skipped: {e}")
         if hasattr(self.stt, "unload_models"):
             try:
                 self.stt.unload_models()
@@ -850,7 +935,10 @@ def main():
     memory = ConversationMemory()
     ltm = LongTermMemory()
 
-    orb = OrbOverlay()
+    if args.headless or OrbOverlay is None:
+        orb = HeadlessUI()
+    else:
+        orb = OrbOverlay()
     orb.start()
     orb.set_state(OrbState.HIDDEN.value)
 
@@ -953,6 +1041,8 @@ def main():
         orb.stop()
         return
 
+    tray = None
+
     def on_show():
         loop = assistant._loop
         if loop and loop.is_running():
@@ -968,7 +1058,8 @@ def main():
         else:
             assistant.shutdown()
         orb.stop()
-        tray.stop()
+        if tray is not None:
+            tray.stop()
         os._exit(0)
 
     def run_assistant():
@@ -1013,6 +1104,16 @@ def main():
     api_thread = threading.Thread(target=run_api_server, daemon=True)
     api_thread.start()
     logger.info(f"   🌐 API server: http://localhost:{api_port}")
+
+    if args.headless or args.no_tray:
+        mode = "headless" if args.headless else "orb-only (no tray)"
+        logger.info(f"\U0001f680 Buddy running {mode}. Ctrl+C to stop.")
+        try:
+            while assistant_thread.is_alive():
+                time.sleep(1)
+        except KeyboardInterrupt:
+            on_exit()
+        return
 
     if SystemTrayApp is None:
         logger.critical("System tray unavailable on this platform (gui.tray import failed).")

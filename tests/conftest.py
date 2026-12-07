@@ -27,6 +27,13 @@ def _buddy_api_token(monkeypatch):
     monkeypatch.setenv("BUDDY_API_TOKEN", TEST_TOKEN)
 
 
+@pytest.fixture(autouse=True)
+def _disable_agy_by_default(monkeypatch):
+    """Keep the suite hermetic: never spawn Antigravity unless a test opts in."""
+    monkeypatch.setattr("assistant.agy_provider.AGY_ENABLED", False)
+    monkeypatch.setattr("assistant.llm_router.AGY_MODE", "off")
+
+
 @pytest.fixture
 def event_bus():
     """Returns a fresh EventBus for each test"""

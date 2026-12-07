@@ -6,6 +6,14 @@ Integrates with LongTermMemory for persistent, searchable user facts.
 
 import json
 
+import ollama
+
+from config import (
+    OLLAMA_DISABLE_THINKING,
+    OLLAMA_KEEP_ALIVE,
+    OLLAMA_MODEL,
+)
+
 DISTILLATION_PROMPT = """Analyze the following conversation exchange and extract any new permanent facts and entity relationships about the user.
 
 Categories for facts:
@@ -114,7 +122,7 @@ class FactExtractor:
             prompt = DISTILLATION_PROMPT.format(
                 user_msg=user_msg, assistant_msg=assistant_msg
             )
-            raw_response = self._get_fast_completion(prompt)
+            raw_response = await self._get_fast_completion(prompt)
 
             if not raw_response:
                 return
@@ -148,8 +156,11 @@ class FactExtractor:
                             f"   [BRAIN] Fact: [{category}] {content} ({confidence:.2f})"
                         )
 
-                        msg_id = self.memory.add("system", f"FACT: {content}")
-                        self.memory.add_fact(content, category, msg_id)
+                        # Facts belong in long-term memory and the facts table,
+                        # never as system turns in chat history: strict chat
+                        # templates (Qwen) reject a system message that is not
+                        # the very first one.
+                        self.memory.add_fact(content, category)
 
                         if self.ltm:
                             self.ltm.store(
@@ -185,31 +196,26 @@ class FactExtractor:
         except Exception as e:
             print(f"   [!] Fact extraction error: {e}")
 
-    def _get_fast_completion(self, prompt: str) -> str | None:
-        """Internal helper to get a fast completion for distillation"""
-        # We try Groq first for speed, then Ollama
-        if self.llm_router._groq_client:
-            try:
-                completion = self.llm_router._groq_client.chat.completions.create(
-                    model="llama-3.1-8b-instant",
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.1,
-                    max_tokens=512,
-                )
-                return completion.choices[0].message.content
-            except Exception:
-                pass
+    async def _get_fast_completion(self, prompt: str) -> str | None:
+        """Get a quick local completion for fact distillation.
 
-        if self.llm_router._check_ollama():
-            try:
-                import ollama
+        Uses the same Ollama model as the router so extraction never reaches
+        for a provider that is not configured.
+        """
+        provider_registry = getattr(self.llm_router, "_provider_registry", None)
+        ollama_provider = getattr(provider_registry, "ollama", None)
+        model = getattr(ollama_provider, "model_name", None) or OLLAMA_MODEL
 
-                response = ollama.chat(
-                    model=self.llm_router._ollama_model_name,
-                    messages=[{"role": "user", "content": prompt}],
-                )
-                return response["message"]["content"]
-            except Exception:
-                pass
+        kwargs = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "keep_alive": OLLAMA_KEEP_ALIVE,
+        }
+        if OLLAMA_DISABLE_THINKING:
+            kwargs["think"] = False
 
-        return None
+        try:
+            response = await ollama.AsyncClient(timeout=60.0).chat(**kwargs)
+            return response["message"]["content"]
+        except Exception:
+            return None

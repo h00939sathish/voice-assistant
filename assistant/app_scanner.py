@@ -2,9 +2,14 @@ import json
 import logging
 import os
 import subprocess
-import winreg
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+
+try:
+    import winreg
+except ImportError:  # non-Windows platforms
+    winreg = None
 
 from rapidfuzz import fuzz, process
 
@@ -77,6 +82,8 @@ class AppManager:
     def _scan_store_apps(self) -> dict[str, str]:
         """Scans installed Microsoft Store (UWP) apps and normalizes their paths."""
         apps = {}
+        if sys.platform != "win32":
+            return apps
         command = "Get-StartApps | Select-Object Name, AppId | ConvertTo-Json"
         try:
             result = subprocess.run(
@@ -105,8 +112,15 @@ class AppManager:
         return apps
 
     def _scan_start_menu(self) -> dict[str, str]:
-        """Scans Windows Start Menu, prioritizing .lnk files over .exe files."""
+        """Scans the platform's application menu.
+
+        Windows: Start Menu shortcuts and executables.
+        Linux: .desktop entries, so `launch_app` has a useful index.
+        """
         apps = {}
+        if sys.platform != "win32":
+            return self._scan_desktop_entries()
+
         start_paths = [
             Path(os.environ["APPDATA"])
             / "Microsoft"
@@ -129,8 +143,21 @@ class AppManager:
                     apps[item.stem.lower()] = str(item)
         return apps
 
+    def _scan_desktop_entries(self) -> dict[str, str]:
+        """Index installed .desktop files (Linux)."""
+        try:
+            from assistant.platform.hyprland import scan_desktop_apps
+        except ImportError:
+            return {}
+        apps = {}
+        for name, entry in scan_desktop_apps().items():
+            apps[name] = entry.get("exec", "")
+        return {name: command for name, command in apps.items() if command}
+
     def _scan_registry_apps(self) -> dict[str, str]:
         """Scans the registry for app paths and validates their existence."""
+        if winreg is None:
+            return {}
         apps = {}
         reg_paths = [
             r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths",

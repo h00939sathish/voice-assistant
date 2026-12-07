@@ -45,7 +45,12 @@ class SystemMonitorSkill(BaseSkill):
         if "disk" in text_lower or "storage" in text_lower or "space" in text_lower:
             return self._check_disk()
 
-        if "internet" in text_lower or "connection" in text_lower or "ip" in text_lower:
+        if (
+            "internet" in text_lower
+            or "connection" in text_lower
+            or "network" in text_lower
+            or "ip" in text_lower
+        ):
             return self._check_network()
 
         # Default: Full Report

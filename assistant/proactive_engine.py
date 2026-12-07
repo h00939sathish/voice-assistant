@@ -22,9 +22,10 @@ class ProactiveEngine:
     Run check_triggers() periodically from the main loop.
     """
 
-    def __init__(self, memory_system=None):
+    def __init__(self, memory_system=None, personality=None):
         self.settings = PROACTIVE_SETTINGS
         self.memory_system = memory_system
+        self.personality = personality
         self.last_check = time.time()
         self.triggered_events = {
             "battery_low": 0,
@@ -109,6 +110,14 @@ class ProactiveEngine:
 
         return None
 
+    def _line(self, trigger: str, fallback: str, **fields) -> str:
+        """Render an in-character remark when a personality is attached."""
+        if self.personality is not None:
+            rendered = self.personality.proactive_line(trigger, **fields)
+            if rendered:
+                return rendered
+        return fallback
+
     def _check_battery(self) -> str | None:
         """Check battery level against threshold"""
         if not hasattr(psutil, "sensors_battery"):
@@ -123,7 +132,12 @@ class ProactiveEngine:
         if battery.percent <= threshold:
             if self._can_trigger("battery_low"):
                 self._mark_triggered("battery_low")
-                return f"Excuse me, your battery is at {battery.percent}%. Shall I enable power saver mode?"
+                return self._line(
+                    "battery_low",
+                    f"Excuse me, your battery is at {battery.percent}%. "
+                    "Shall I enable power saver mode?",
+                    percent=battery.percent,
+                )
 
         return None
 
@@ -136,14 +150,22 @@ class ProactiveEngine:
         if current_hour == morning_start:
             if self._can_trigger("morning_greeting"):
                 self._mark_triggered("morning_greeting")
-                return "Good morning! I've prepared your daily briefing. Would you like to hear it?"
+                return self._line(
+                    "morning",
+                    "Good morning! I've prepared your daily briefing. "
+                    "Would you like to hear it?",
+                )
 
         # Night Mode Suggestion
         night_start = self.settings.get("NIGHT_HOUR", 22)
         if current_hour >= night_start:
             if self._can_trigger("night_mode"):
                 self._mark_triggered("night_mode")
-                return "It's getting late. Should I enable night mode and reduce screen brightness?"
+                return self._line(
+                    "night",
+                    "It's getting late. Should I enable night mode and reduce "
+                    "screen brightness?",
+                )
 
         return None
 
@@ -161,7 +183,12 @@ class ProactiveEngine:
             if recent:
                 fact = recent[0]
                 self._mark_triggered("memory_recall")
-                return f"By the way, I remember: {fact.content}. Would you like me to expand on that?"
+                return self._line(
+                    "memory_recall",
+                    f"By the way, I remember: {fact.content}. Would you like "
+                    "me to expand on that?",
+                    fact=fact.content,
+                )
         except Exception:
             pass
         return None
@@ -179,7 +206,13 @@ class ProactiveEngine:
             if available_mb < threshold:
                 if self._can_trigger("low_memory"):
                     self._mark_triggered("low_memory")
-                    return f"Your computer is running low on memory ({available_mb:.0f}MB available). Should I close some applications?"
+                    return self._line(
+                        "low_memory",
+                        f"Your computer is running low on memory "
+                        f"({available_mb:.0f}MB available). Should I close "
+                        "some applications?",
+                        available_mb=f"{available_mb:.0f}",
+                    )
         except Exception:
             pass
         return None
@@ -192,7 +225,11 @@ class ProactiveEngine:
         if idle_duration > threshold:
             if self._can_trigger("idle_reminder"):
                 self._mark_triggered("idle_reminder")
-                return "I've noticed you've been quiet. Is there anything I can help you with?"
+                return self._line(
+                    "idle",
+                    "I've noticed you've been quiet. Is there anything I can "
+                    "help you with?",
+                )
 
         return None
 

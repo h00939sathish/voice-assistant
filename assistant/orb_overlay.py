@@ -9,6 +9,7 @@ Refactored to separate modules:
 
 import json
 import logging
+import os
 import sys
 from multiprocessing import Process, Queue
 from pathlib import Path
@@ -286,9 +287,11 @@ if PYQT_AVAILABLE:
 
         def __init__(self, size: int = 200):
             super().__init__()
+            self.setWindowTitle("BuddyOrb")
             self._size = size
             self._state = OrbState.HIDDEN
             self._base_color = QColor(74, 144, 217, 220)
+            self._emotion_tint: tuple[int, int, int] | None = None
             self._audio_level = 0.0
 
             self._is_hovered = False
@@ -455,12 +458,31 @@ if PYQT_AVAILABLE:
             self._update_transcription_pos()
             super().moveEvent(event)
 
+        def set_emotion_tint(self, rgb: tuple[int, int, int] | None):
+            """Blend the assistant's mood into the orb colour (None resets)."""
+            self._emotion_tint = rgb
+            self._apply_base_color()
+            self.update()
+
+        def _apply_base_color(self):
+            rgba = STATE_COLORS.get(self._state, (100, 100, 100, 180))
+            if self._emotion_tint is None:
+                self._base_color = QColor(*rgba)
+                return
+            blend = 0.55
+            r, g, b = self._emotion_tint
+            mixed = tuple(
+                int(channel * (1 - blend) + tint * blend)
+                for channel, tint in zip(rgba[:3], (r, g, b), strict=True)
+            )
+            alpha = rgba[3] if len(rgba) > 3 else 220
+            self._base_color = QColor(*mixed, alpha)
+
         def set_state(self, state: OrbState):
             old_state = self._state
             self._state = state
 
-            rgba = STATE_COLORS.get(state, (100, 100, 100, 180))
-            self._base_color = QColor(*rgba)
+            self._apply_base_color()
 
             if state == OrbState.HIDDEN:
                 self.hide()
@@ -692,6 +714,12 @@ def _run_orb_process(queue: Queue):
         logger.error("PyQt6 not available, orb process exiting")
         return
 
+    # Wayland gives no window positioning. Run the orb through XWayland so the
+    # compositor honours its geometry, then pin it with a Hyprland window rule.
+    if sys.platform.startswith("linux") and os.environ.get("DISPLAY"):
+        # Override "wayland;xcb" from the session: the orb needs XWayland.
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+
     app = QApplication(sys.argv)
     app.setApplicationName("BuddyOrb")
     orb = OrbWindow(size=200)
@@ -715,6 +743,9 @@ def _run_orb_process(queue: Queue):
                         )
                     elif "audio_level" in msg:
                         orb.set_audio_level(msg["audio_level"])
+                    elif "emotion_tint" in msg:
+                        tint = msg["emotion_tint"]
+                        orb.set_emotion_tint(tuple(tint) if tint else None)
                     elif "action" in msg and msg["action"] == "toggle_history":
                         orb.history_toggle()
                 elif isinstance(msg, float):
@@ -779,6 +810,14 @@ class OrbOverlay:
         if self._queue:
             try:
                 self._queue.put_nowait({"audio_level": float(level)})
+            except Exception:
+                pass
+
+    def set_emotion_tint(self, rgb: tuple[int, int, int] | None):
+        """Ask the orb process to blend the current mood into its colour."""
+        if self._queue:
+            try:
+                self._queue.put_nowait({"emotion_tint": list(rgb) if rgb else None})
             except Exception:
                 pass
 
