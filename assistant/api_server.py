@@ -882,6 +882,19 @@ async def stop_wake_word():
 
 
 # ── Companion Bridge (for AionUI pet) ─────────────────────────────────────
+@app.post("/buddy/wake")
+@app.post("/api/wake")
+async def wake_now():
+    """Trigger one listening turn (compositor keybind, dashboard, phone)."""
+    assistant = _get_assistant()
+    trigger = getattr(assistant, "trigger_wake", None)
+    if trigger is None:
+        raise HTTPException(status_code=503, detail="assistant not ready")
+    trigger()
+    set_state("LISTENING")
+    return {"status": "wake_triggered"}
+
+
 @app.get("/api/companion/state")
 async def companion_state():
     """Return current state for AionUI desktop pet."""

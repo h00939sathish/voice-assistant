@@ -16,7 +16,10 @@ import subprocess
 import time
 from typing import Any
 
-import pyautogui
+try:
+    import pyautogui
+except ImportError:  # non-Windows platforms
+    pyautogui = None
 
 from assistant.uia_utils import (
     _UIA_AVAILABLE,
@@ -115,7 +118,14 @@ class ComputerUseSkill(BaseSkill):
             "last_action": None,
         }
 
+    def _backend(self):
+        from assistant.platform import get_backend
+
+        return get_backend()
+
     def _get_controller(self):
+        if not IS_WINDOWS:
+            return None
         if not self._controller_loaded:
             try:
                 from assistant.app_controller import AppController
@@ -388,6 +398,12 @@ class ComputerUseSkill(BaseSkill):
     async def _launch_app(self, app_name: str) -> str:
         if not app_name:
             return "What app would you like to open?"
+        if not IS_WINDOWS:
+            opened = await asyncio.to_thread(self._backend().open_app, app_name)
+            if opened:
+                return f"Opening {app_name}."
+            return f"I could not find an app called '{app_name}'."
+
         controller = self._get_controller()
         if not controller:
             return "App controller unavailable."
@@ -399,7 +415,7 @@ class ComputerUseSkill(BaseSkill):
 
     async def _control_window(self, action: str, target: str | None = None) -> str:
         if not IS_WINDOWS:
-            return "Window control is Windows-only."
+            return await self._control_window_linux(action, target)
 
         if action == "show_desktop":
             self._user32.keybd_event(0x5B, 0, 0, 0)
@@ -432,6 +448,61 @@ class ComputerUseSkill(BaseSkill):
             return "Closed active window."
 
         return f"Unknown window action: {action}"
+
+    async def _control_window_linux(self, action: str, target: str | None) -> str:
+        backend = self._backend()
+
+        if action == "switch_to" and target:
+            focused = await asyncio.to_thread(backend.focus_window, target)
+            if focused:
+                self._update_state(focused_window=target)
+                return f"Switched to {target}."
+            return f"No window matching '{target}' found."
+
+        if action == "close":
+            if target:
+                closed = await asyncio.to_thread(backend.close_window, target)
+                return f"Closed {target}." if closed else f"No window matching '{target}' found."
+            result = subprocess.run(
+                ["hyprctl", "dispatch", "killactive"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return "Closed the active window." if result.returncode == 0 else "No active window found."
+
+        if action == "maximize":
+            result = subprocess.run(
+                ["hyprctl", "dispatch", "fullscreen", "1"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return "Maximized." if result.returncode == 0 else "Could not maximize the window."
+
+        if action == "restore":
+            result = subprocess.run(
+                ["hyprctl", "dispatch", "fullscreen", "0"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return "Restored." if result.returncode == 0 else "Could not restore the window."
+
+        if action == "show_desktop":
+            result = subprocess.run(
+                ["hyprctl", "dispatch", "workspace", "special:desktop"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return "Showing the desktop." if result.returncode == 0 else "Could not show the desktop."
+
+        return f"Window action '{action}' is not supported on Hyprland."
 
     def _find_window(self, target: str) -> int | None:
         target_lower = target.lower()
@@ -474,7 +545,14 @@ class ComputerUseSkill(BaseSkill):
             if IS_WINDOWS:
                 ctypes.windll.user32.LockWorkStation()
                 return "Locking your computer."
-            return "Lock is only supported on Windows."
+            result = subprocess.run(
+                ["loginctl", "lock-session"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            return "Locking your computer." if result.returncode == 0 else "Could not lock the session."
 
         if action == "sleep":
             if IS_WINDOWS:
@@ -486,14 +564,29 @@ class ComputerUseSkill(BaseSkill):
             return "Going to sleep."
 
         if action == "shutdown":
-            subprocess.Popen(["shutdown", "/s", "/t", "30"], shell=False)
-            return "Shutdown scheduled in 30 seconds. Say 'shutdown /a' to cancel."
+            if IS_WINDOWS:
+                subprocess.Popen(["shutdown", "/s", "/t", "30"], shell=False)
+                return "Shutdown scheduled in 30 seconds. Say 'shutdown /a' to cancel."
+            subprocess.Popen(["systemctl", "poweroff"], shell=False)
+            return "Shutting down."
 
         if action == "restart":
-            subprocess.Popen(["shutdown", "/r", "/t", "30"], shell=False)
-            return "Restart scheduled in 30 seconds."
+            if IS_WINDOWS:
+                subprocess.Popen(["shutdown", "/r", "/t", "30"], shell=False)
+                return "Restart scheduled in 30 seconds."
+            subprocess.Popen(["systemctl", "reboot"], shell=False)
+            return "Restarting."
 
         if action == "mute":
+            if not IS_WINDOWS:
+                result = subprocess.run(
+                    ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                return "Toggled mute." if result.returncode == 0 else "Could not toggle mute."
             controller = self._get_controller()
             if controller:
                 return await asyncio.to_thread(controller.keyboard_mute)
@@ -510,9 +603,21 @@ class ComputerUseSkill(BaseSkill):
                 return "Config manager not available."
 
         if action == "volume":
+            level = context.get("level") if isinstance(context, dict) else None
+            if not IS_WINDOWS:
+                if level is not None:
+                    result = subprocess.run(
+                        ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{int(level)}%"],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    return f"Volume set to {int(level)}%." if result.returncode == 0 else "Could not set the volume."
+                ok = await asyncio.to_thread(self._backend().volume, 5)
+                return "Volume up." if ok else "Could not change the volume."
             controller = self._get_controller()
             if controller:
-                level = context.get("level") if isinstance(context, dict) else None
                 if level is not None:
                     return await asyncio.to_thread(controller.set_volume, level)
                 return await asyncio.to_thread(controller.change_volume, 0)
@@ -559,6 +664,14 @@ class ComputerUseSkill(BaseSkill):
         except Exception:
             logger.info("Spotify API unavailable, falling back to keyboard")
 
+        if not IS_WINDOWS:
+            backend = self._backend()
+            actions = {"play": "play", "pause": "pause", "next": "next"}
+            action_name = actions.get(action)
+            if action_name and await asyncio.to_thread(backend.media, action_name):
+                return f"Spotify {action_name}."
+            return "Spotify control is not available right now."
+
         controller = self._get_controller()
         if not controller:
             return "Spotify controller unavailable."
@@ -579,6 +692,8 @@ class ComputerUseSkill(BaseSkill):
         return f"Unknown spotify action: {action}"
 
     async def _messaging_command(self, app: str, message: str, contact: str = "") -> str:
+        if not IS_WINDOWS:
+            return f"Messaging through {app} is not wired up on Linux yet."
         controller = self._get_controller()
         if not controller:
             return "Controller unavailable."
@@ -595,6 +710,14 @@ class ComputerUseSkill(BaseSkill):
         )
 
     async def _browser_command(self, browser: str, action: str, query: str = "") -> str:
+        if not IS_WINDOWS:
+            backend = self._backend()
+            if action == "new_tab":
+                opened = await asyncio.to_thread(backend.open_app, browser)
+                return f"Opened {browser}." if opened else f"Could not open {browser}."
+            if action == "search" and query:
+                return f"Open {browser} and search for '{query}' - browser keystrokes are not wired up yet."
+            return f"Browser action '{action}' is not wired up on Linux yet."
         controller = self._get_controller()
         if not controller:
             return "Controller unavailable."
@@ -618,10 +741,20 @@ class ComputerUseSkill(BaseSkill):
     # ------------------------------------------------------------------
 
     async def _screen_question(self, query: str) -> str:
-        try:
-            screenshot = await asyncio.to_thread(pyautogui.screenshot)
-        except Exception as e:
-            return f"Failed to capture screen: {e}"
+        if not IS_WINDOWS:
+            png = await asyncio.to_thread(self._backend().screenshot)
+            if not png:
+                return "Failed to capture the screen."
+            from PIL import Image
+
+            screenshot = Image.open(io.BytesIO(png))
+        else:
+            if pyautogui is None:
+                return "Screen capture is not available on this platform yet."
+            try:
+                screenshot = await asyncio.to_thread(pyautogui.screenshot)
+            except Exception as e:
+                return f"Failed to capture screen: {e}"
 
         result = await self._vision_llm(screenshot, query)
         if result:
@@ -667,13 +800,13 @@ class ComputerUseSkill(BaseSkill):
             try:
                 parsed = json.loads(response.strip())
                 action = parsed.get("action")
-                if action == "click":
+                if action == "click" and pyautogui is not None:
                     x, y = parsed.get("x"), parsed.get("y")
                     if x is not None and y is not None:
                         await asyncio.to_thread(pyautogui.click, x, y)
                         target = parsed.get("target", "target")
                         return f"Clicked on {target}."
-                if action == "type":
+                if action == "type" and pyautogui is not None:
                     text = parsed.get("text", "")
                     if text:
                         await asyncio.to_thread(pyautogui.write, text, interval=0.02)
@@ -737,7 +870,11 @@ class ComputerUseSkill(BaseSkill):
 
     def _send_keys(self, keys: str) -> str:
         if not IS_WINDOWS:
-            return "Keyboard combos are Windows-only."
+            sent = self._backend().press_keys(keys)
+            if sent:
+                self._update_state(last_action=f"keyboard: {keys}")
+                return f"Sent: {keys}"
+            return f"Could not send: {keys}"
         parts = [p.strip().lower() for p in keys.replace("+", " ").split()]
         mods = []
         vks = []
@@ -766,6 +903,8 @@ class ComputerUseSkill(BaseSkill):
     # ------------------------------------------------------------------
 
     async def _accessibility_action(self, args: dict) -> str:
+        if not IS_WINDOWS:
+            return "The accessibility tree is only available on Windows for now."
         if not IS_WINDOWS:
             return "Accessibility tree is Windows-only."
         if not _UIA_AVAILABLE:

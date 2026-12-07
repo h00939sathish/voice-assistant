@@ -48,7 +48,12 @@ from assistant.events import (
 )
 from assistant.health_monitor import get_monitor
 from assistant.logger import get_logger, setup_logger
-from assistant.orb_overlay import OrbOverlay, OrbState
+from assistant.orb_animations import OrbState
+
+try:
+    from assistant.orb_overlay import OrbOverlay
+except ImportError:  # PyQt6 unavailable \u2014 run without the overlay
+    OrbOverlay = None
 from assistant.state_machine import (
     AssistantState,
     explain_invalid_transition,
@@ -78,6 +83,32 @@ from assistant.personality import PersonalityEngine
 from assistant.vad import InterruptionVAD
 
 logger = get_logger("main")
+
+
+class HeadlessUI:
+    """Minimal stand-in for the Qt orb when running without a display."""
+
+    def __init__(self) -> None:
+        self.state = "hidden"
+
+    def start(self) -> None:
+        logger.info("   \U0001f5a5\ufe0f Headless mode \u2014 orb disabled")
+
+    def stop(self) -> None:
+        pass
+
+    def set_state(self, state: str) -> None:
+        self.state = str(state)
+
+    def set_audio_level(self, level: float) -> None:
+        pass
+
+    def set_emotion_tint(self, color) -> None:
+        pass
+
+    def add_message(self, text: str, is_user: bool = False) -> None:
+        prefix = "You" if is_user else "Buddy"
+        print(f"[{prefix}] {text}", flush=True)
 
 
 class VoiceAssistant:
@@ -859,7 +890,10 @@ def main():
     memory = ConversationMemory()
     ltm = LongTermMemory()
 
-    orb = OrbOverlay()
+    if args.headless or OrbOverlay is None:
+        orb = HeadlessUI()
+    else:
+        orb = OrbOverlay()
     orb.start()
     orb.set_state(OrbState.HIDDEN.value)
 
@@ -962,6 +996,8 @@ def main():
         orb.stop()
         return
 
+    tray = None
+
     def on_show():
         loop = assistant._loop
         if loop and loop.is_running():
@@ -977,7 +1013,8 @@ def main():
         else:
             assistant.shutdown()
         orb.stop()
-        tray.stop()
+        if tray is not None:
+            tray.stop()
         os._exit(0)
 
     def run_assistant():
@@ -1022,6 +1059,15 @@ def main():
     api_thread = threading.Thread(target=run_api_server, daemon=True)
     api_thread.start()
     logger.info(f"   🌐 API server: http://localhost:{api_port}")
+
+    if args.headless:
+        logger.info("\U0001f680 Buddy running headless. Ctrl+C to stop.")
+        try:
+            while assistant_thread.is_alive():
+                time.sleep(1)
+        except KeyboardInterrupt:
+            on_exit()
+        return
 
     if SystemTrayApp is None:
         logger.critical("System tray unavailable on this platform (gui.tray import failed).")

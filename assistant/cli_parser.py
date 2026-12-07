@@ -14,6 +14,11 @@ def parse_args() -> argparse.Namespace:
         help="Enable debug logging",
     )
     parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Run without the Qt orb or system tray (voice loop only)",
+    )
+    parser.add_argument(
         "--config",
         type=Path,
         help="Path to custom config file",

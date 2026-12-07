@@ -62,14 +62,20 @@ OWW_INFERENCE_FRAMEWORK = os.getenv("OWW_INFERENCE_FRAMEWORK", "tflite")
 # STT settings (faster-whisper)
 # Use "tiny" to save ~300MB RAM vs "base". Accuracy is nearly identical for short commands.
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "tiny")
-try:
-    import torch
+# Keep the GPU for the LLM by default on hybrid machines; override with
+# WHISPER_DEVICE=cuda when the model comfortably fits in VRAM.
+WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "").strip().lower()
+if not WHISPER_DEVICE:
+    try:
+        import torch
 
-    WHISPER_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-except ImportError:
-    WHISPER_DEVICE = "cpu"
+        WHISPER_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        WHISPER_DEVICE = "cpu"
 
-WHISPER_COMPUTE_TYPE = "float16" if WHISPER_DEVICE == "cuda" else "int8"
+WHISPER_COMPUTE_TYPE = os.getenv(
+    "WHISPER_COMPUTE_TYPE", "float16" if WHISPER_DEVICE == "cuda" else "int8"
+)
 
 # VAD settings (Silero)
 VAD_THRESHOLD = float(

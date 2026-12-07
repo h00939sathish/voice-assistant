@@ -8,9 +8,18 @@ import shlex
 import subprocess
 import time
 
-import pyautogui
-from comtypes import CLSCTX_ALL
-from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+try:
+    import pyautogui
+except ImportError:  # non-Windows platforms
+    pyautogui = None
+
+try:
+    from comtypes import CLSCTX_ALL
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+except ImportError:  # non-Windows platforms
+    CLSCTX_ALL = None
+    AudioUtilities = None
+    IAudioEndpointVolume = None
 
 from assistant.app_scanner import AppManager
 
@@ -28,8 +37,9 @@ if IS_WINDOWS:
 
 logger = logging.getLogger("AI_Assistant.AppController")
 
-pyautogui.FAILSAFE = False
-pyautogui.PAUSE = 0.4
+if pyautogui is not None:
+    pyautogui.FAILSAFE = False
+    pyautogui.PAUSE = 0.4
 
 
 class AppController:

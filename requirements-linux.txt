@@ -1,0 +1,56 @@
+# Linux runtime dependencies (Python 3.12 venv)
+# Windows-only packages (pywinauto, pyautogui, keyboard, pyaudio) are excluded
+# on purpose; pyproject.toml carries the platform markers.
+
+# openwakeword is installed separately with --no-deps; ONNX is used instead of
+# tflite (tflite-runtime has no Python 3.12 wheel):
+#   uv pip install onnxruntime scipy scikit-learn
+#   uv pip install --no-deps openwakeword
+# then: python -m openwakeword.utils download_models  (or utils.download_models())
+onnxruntime>=1.16
+scipy>=1.11
+scikit-learn>=1.3
+faster-whisper>=1.0.0
+edge-tts>=6.1.0
+piper-tts>=1.2.0
+pyttsx3>=2.90
+ollama>=0.3.0
+google-generativeai>=0.8.0
+google-genai>=1.0.0
+groq>=0.4.0
+openai>=1.0.0
+
+# Audio / STT / VAD
+sounddevice>=0.4.6
+numpy>=1.24.0
+torch>=2.0.0
+silero-vad>=5.1
+
+# UI + desktop
+pystray>=0.19.0
+Pillow>=10.0.0
+pyperclip>=1.8.0
+PyQt6>=6.6.0
+
+# Servers
+fastapi>=0.100.0
+uvicorn>=0.23.0
+sse-starlette>=2.0.0
+aiohttp>=3.9.0
+flask>=3.0.0
+python-dotenv>=1.0.0
+aiofiles>=23.0.0
+
+# Google integrations
+google-auth>=2.0.0
+google-auth-oauthlib>=1.0.0
+google-api-python-client>=2.0.0
+
+# Utilities
+psutil>=5.9.0
+rapidfuzz>=3.0.0
+playwright>=1.40.0
+croniter>=2.0.0
+mcp>=1.0.0,<2
+sqlite-vec>=0.1.0
+PyYAML>=6.0.0

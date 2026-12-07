@@ -6,6 +6,7 @@ import logging
 import re
 from typing import Any
 
+from assistant.platform import get_backend
 from skills.base_skill import BaseSkill, skill
 
 logger = logging.getLogger(__name__)
@@ -22,13 +23,12 @@ class ClipboardSkill(BaseSkill):
 
     async def handle(self, text: str, context: dict[str, Any]) -> str:
         text = text.lower()
+        backend = get_backend()
 
         # Read clipboard
         if "read" in text or "what is on" in text or "what's on" in text:
             try:
-                import pyperclip
-
-                content = pyperclip.paste()
+                content = backend.clipboard_get()
                 if not content:
                     return "The clipboard is empty."
                 preview = content[:200] + "..." if len(content) > 200 else content
@@ -40,14 +40,16 @@ class ClipboardSkill(BaseSkill):
         # Paste (simulate typing)
         if "paste" in text or "type" in text:
             try:
-                import pyautogui
-                import pyperclip
-
-                content = pyperclip.paste()
+                content = backend.clipboard_get()
                 if not content:
                     return "Clipboard is empty, nothing to paste."
-                pyautogui.write(content)
-                return "Pasting clipboard content..."
+                if "type" in text:
+                    if backend.type_text(content):
+                        return "Typing clipboard content..."
+                    return "I couldn't type the clipboard content."
+                if backend.press_keys("ctrl+v"):
+                    return "Pasting clipboard content..."
+                return "I couldn't paste the content."
             except Exception as e:
                 logger.error(f"Clipboard paste error: {e}")
                 return "I couldn't paste the content."
@@ -56,10 +58,9 @@ class ClipboardSkill(BaseSkill):
         if "copy" in text:
             m = re.search(r"copy\s+(?:saying\s+)?(.+)", text)
             if m:
-                import pyperclip
-
                 content = m.group(1).strip()
-                pyperclip.copy(content)
-                return f"Copied to clipboard: {content}"
+                if backend.clipboard_set(content):
+                    return f"Copied to clipboard: {content}"
+                return "I couldn't write to the clipboard."
 
         return "You can say 'Read my clipboard' or 'Paste clipboard'."
