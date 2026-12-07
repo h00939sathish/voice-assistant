@@ -27,7 +27,7 @@ from assistant.llm_providers import (
     chat_opencode,
     chat_openrouter,
 )
-from assistant.personality import SYSTEM_PROMPT
+from assistant.personality import PersonalityEngine
 from assistant.task_executor import TaskState, TaskStep
 from assistant.tool_runner import ToolRunner, ToolStatus
 from config import (
@@ -101,7 +101,11 @@ class LLMRouter(ILLMProvider):
     _TOOL_TIMEOUT = 40.0
 
     def __init__(
-        self, conversation_memory=None, long_term_memory=None, prefer_local: bool = None
+        self,
+        conversation_memory=None,
+        long_term_memory=None,
+        prefer_local: bool = None,
+        personality: PersonalityEngine | None = None,
     ):
         # Use config LLM_PRIORITY_MODE to determine default
         if prefer_local is None:
@@ -109,6 +113,7 @@ class LLMRouter(ILLMProvider):
         self.prefer_local = prefer_local
         self.conversation_memory = conversation_memory
         self.long_term_memory = long_term_memory
+        self.personality = personality or PersonalityEngine()
 
         self._provider_registry = ProviderRegistry()
         self._fallback_config = FallbackConfig(prefer_local)
@@ -264,7 +269,9 @@ class LLMRouter(ILLMProvider):
             except Exception:
                 pass
 
-        messages = [{"role": "system", "content": SYSTEM_PROMPT + memory_prompt}]
+        messages = [
+            {"role": "system", "content": self.personality.system_prompt(memory_prompt)}
+        ]
 
         if history:
             messages.extend(history)

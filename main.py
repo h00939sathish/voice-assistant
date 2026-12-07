@@ -5,7 +5,6 @@ Uses PyQt6 for Siri-like Orb Overlay and pystray for System Tray.
 
 import asyncio
 import os
-import random
 import sys
 import threading
 import time
@@ -75,6 +74,7 @@ try:
     from gui.tray import SystemTrayApp
 except ImportError:  # Windows-only system tray (winreg/pystray); headless/CI safe
     SystemTrayApp = None
+from assistant.personality import PersonalityEngine
 from assistant.vad import InterruptionVAD
 
 logger = get_logger("main")
@@ -146,6 +146,7 @@ class VoiceAssistant:
         self.stt = stt
         self.tts = tts
         self.llm = llm
+        self.personality = getattr(llm, "personality", None) or PersonalityEngine()
         self.skill_router = skill_router
         self.bus = event_bus
 
@@ -330,7 +331,7 @@ class VoiceAssistant:
         )
         self._sync_background_components()
 
-        self.proactive_engine = init_proactive_engine()
+        self.proactive_engine = init_proactive_engine(self.personality)
         if self.proactive_engine and hasattr(self.proactive_engine, "memory_system"):
             self.proactive_engine.memory_system = self.long_term_memory
 
@@ -440,22 +441,12 @@ class VoiceAssistant:
     def _enter_idle(self):
         self._followup_count = 0
         self._idle_since = time.time()
+        self.personality.save()
         self._transition(AssistantState.IDLE)
-
-    _GREETINGS = [
-        "Yes?",
-        "How can I help?",
-        "I'm listening",
-        "Go ahead",
-        "What's up?",
-        "Tell me",
-        "I'm here",
-        "Ready when you are",
-    ]
 
     async def _greet_and_listen(self):
         self._play_ding()
-        greeting = random.choice(self._GREETINGS)
+        greeting = self.personality.greeting()
         if self.orb:
             self.orb.set_state(OrbState.WAKE.value)
         self._transition(AssistantState.SPEAKING)
@@ -709,6 +700,18 @@ class VoiceAssistant:
             self._in_session = False
             self._enter_idle()
 
+    def _tint_orb(self) -> None:
+        """Colour the orb with the current emotional state, if it can show it."""
+        if not self.orb:
+            return
+        setter = getattr(self.orb, "set_emotion_tint", None)
+        if setter is None:
+            return
+        try:
+            setter(self.personality.orb_color())
+        except Exception as e:  # GUI is optional; never break the turn for it
+            logger.debug(f"Orb tint unavailable: {e}")
+
     async def _handle_user_text(
         self, text: str, confidence: float = 1.0, source: str = "text"
     ) -> tuple[str, bool]:
@@ -717,6 +720,8 @@ class VoiceAssistant:
         user_text = text.strip()
         if not user_text:
             raise ValueError("Text input cannot be empty")
+
+        self.personality.note_user_turn(user_text)
 
         self.bus.publish(
             TranscriptionEvent(text=user_text, confidence=confidence, source=source)
@@ -740,6 +745,9 @@ class VoiceAssistant:
             final_text = response_text.text
             should_continue = response_text.continue_listening
             is_skill = True
+
+        final_text = self.personality.note_response(final_text)
+        self._tint_orb()
 
         if not should_continue:
             should_continue = self._should_continue_listening(final_text)
@@ -806,6 +814,7 @@ class VoiceAssistant:
     def shutdown(self) -> None:
         logger.info("🛑 Shutting down...")
         self._running = False
+        self.personality.save(min_interval=0.0)
 
         try:
             from skills.mcp_skill import MCPSkill

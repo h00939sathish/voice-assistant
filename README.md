@@ -1,6 +1,6 @@
 # Buddy - Voice Assistant
 
-A **Windows-only** Python voice assistant with wake word detection, multi-provider LLM routing, MCP tools, and a friendly personality.
+A **Windows-only** Python voice assistant with wake word detection, multi-provider LLM routing, MCP tools, and a sarcastic, mood-driven character layer.
 
 ## AI Assistants: Start Here
 
@@ -19,7 +19,7 @@ This provides recent changes, project status, and development context. Full guid
 - 🛡️ **Authority Gate** - risk-level approval for tool execution with a SQLite audit trail
 - 🔌 **MCP Client + Server** - tools over stdio with dynamic tool discovery
 - ✋ **Barge-in** - interrupt speech mid-response by talking over it
-- 💬 **Friendly Personality** - Warm, conversational assistant
+- 💬 **Character Layer** - GLaDOS-inspired persona: PAD mood model, silent `[emotion:...]` stage directions that tint the orb, proactive remarks in character, and a constitution that bounds the snark
 
 ## Prerequisites
 
@@ -65,6 +65,14 @@ AUDIO_INPUT_DEVICE=auto  # follows Windows default, or pin by index/name like Ai
 # VAD (0.3-0.9, higher = less sensitive to background noise)
 VAD_THRESHOLD=0.6
 SILENCE_DURATION_MS=2000
+
+# Character (0.0-1.0; the constitution clamps out-of-range values)
+PERSONALITY_SNARK_LEVEL=0.7
+PERSONALITY_VERBOSITY=0.35
+PERSONALITY_FORMALITY=0.15
+PERSONALITY_TECHNICAL_DEPTH=0.5
+# Mood survives restarts; point elsewhere or empty the value to disable
+PERSONALITY_STATE_PATH=~/.local/state/buddy/personality.json
 ```
 
 ### Configuration Tuning
@@ -81,6 +89,11 @@ SILENCE_DURATION_MS=2000
 | `VAD_THRESHOLD` | 0.6 | 0.3-0.9 | Higher = less sensitive to noise |
 | `SILENCE_DURATION_MS` | 2000 | 500-5000 | Silent duration to stop listening |
 | `LLM_PRIORITY_MODE` | local_first | local_first/cloud_first/online_only | LLM preference order |
+| `PERSONALITY_SNARK_LEVEL` | 0.7 | 0.3-1.0 | How far the character leans into the persona |
+| `PERSONALITY_VERBOSITY` | 0.35 | 0.0-1.0 | Response length target; low keeps replies terse |
+| `PERSONALITY_FORMALITY` | 0.15 | 0.0-0.7 | Registers the character avoids slang |
+| `PERSONALITY_TECHNICAL_DEPTH` | 0.5 | 0.0-1.0 | How much technical detail it volunteers |
+| `PERSONALITY_STATE_PATH` | `~/.local/state/buddy/personality.json` | path/empty | Where mood is persisted; empty = memory only |
 
 ## Usage
 

@@ -11,11 +11,17 @@ from assistant.events import EventBus, SubsystemStateEvent
 from assistant.interfaces import IAudioManager, ILLMProvider, ISTTProvider, ITTSProvider
 from assistant.llm_router import LLMRouter
 from assistant.long_term_memory import LongTermMemory
+from assistant.personality import PersonalityEngine
 from assistant.skill_router import SkillRouter
 from assistant.stt import SpeechToText
 from assistant.tts import TextToSpeech
 from config import (
     LOW_MEMORY_MODE,
+    PERSONALITY_FORMALITY,
+    PERSONALITY_SNARK_LEVEL,
+    PERSONALITY_STATE_PATH,
+    PERSONALITY_TECHNICAL_DEPTH,
+    PERSONALITY_VERBOSITY,
 )
 
 logger = logging.getLogger("app_init")
@@ -47,7 +53,17 @@ def setup_dependencies() -> dict:
     memory = ConversationMemory()
     ltm = LongTermMemory()
 
-    llm = LLMRouter(conversation_memory=memory, long_term_memory=ltm)
+    personality = PersonalityEngine(
+        snark_level=PERSONALITY_SNARK_LEVEL,
+        verbosity=PERSONALITY_VERBOSITY,
+        formality=PERSONALITY_FORMALITY,
+        technical_depth=PERSONALITY_TECHNICAL_DEPTH,
+        state_path=PERSONALITY_STATE_PATH or None,
+    )
+
+    llm = LLMRouter(
+        conversation_memory=memory, long_term_memory=ltm, personality=personality
+    )
     if hasattr(llm, "get_tool_runner"):
         llm.get_tool_runner().set_allow_terminal_confirmation(False)
     container.register(ILLMProvider, llm)
@@ -203,12 +219,12 @@ def preload_components(
     return handle
 
 
-def init_proactive_engine():
+def init_proactive_engine(personality=None):
     """Initialize proactive engine if available."""
     try:
         from assistant.proactive_engine import ProactiveEngine
 
-        return ProactiveEngine()
+        return ProactiveEngine(personality=personality)
     except ImportError:
         logger.warning("⚠️ Proactive Engine could not be loaded")
         return None

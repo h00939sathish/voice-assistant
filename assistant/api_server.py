@@ -573,7 +573,15 @@ async def buddy_status():
 
 @app.get("/api/state")
 async def get_state():
-    return {"state": _state, "timestamp": datetime.now().isoformat()}
+    payload = {"state": _state, "timestamp": datetime.now().isoformat()}
+    assistant = _assistant
+    personality = getattr(assistant, "personality", None) if assistant else None
+    if personality is not None:
+        try:
+            payload["mood"] = personality.snapshot()
+        except Exception:
+            pass
+    return payload
 
 
 @app.get("/buddy/state")
@@ -1171,9 +1179,19 @@ async def websocket_endpoint(websocket: WebSocket):
                         set_state("IDLE")
                         continue
 
+                    from assistant.personality import SpeechMarkupParser
+
+                    parser = SpeechMarkupParser()
                     async for chunk in assistant.llm.stream_chat(user_msg):
+                        clean = parser.feed(chunk)
+                        if clean:
+                            await websocket.send_json(
+                                {"type": "chat_chunk", "content": clean}
+                            )
+                    tail = parser.feed("", final=True)
+                    if tail:
                         await websocket.send_json(
-                            {"type": "chat_chunk", "content": chunk}
+                            {"type": "chat_chunk", "content": tail}
                         )
                     await websocket.send_json({"type": "chat_done"})
                     set_state("IDLE")
@@ -1496,8 +1514,16 @@ async def chat_stream(req: ChatRequest):
             set_state("THINKING")
 
             if hasattr(assistant.llm, "stream_chat"):
+                from assistant.personality import SpeechMarkupParser
+
+                parser = SpeechMarkupParser()
                 async for chunk in assistant.llm.stream_chat(req.message):
-                    yield f"data: {json.dumps({'delta': chunk})}\n\n"
+                    clean = parser.feed(chunk)
+                    if clean:
+                        yield f"data: {json.dumps({'delta': clean})}\n\n"
+                tail = parser.feed("", final=True)
+                if tail:
+                    yield f"data: {json.dumps({'delta': tail})}\n\n"
             else:
                 response = await _run_chat_pipeline(
                     assistant, req.message, speak=False, source="api_chat_stream"

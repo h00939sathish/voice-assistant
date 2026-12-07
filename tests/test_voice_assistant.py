@@ -10,6 +10,7 @@ import pytest
 from assistant.events import EventBus, ResponseEvent, StateChangeEvent
 from assistant.interfaces import IAudioManager, ILLMProvider, ISTTProvider, ITTSProvider
 from assistant.skill_router import SkillRouter
+from assistant.state_machine import AssistantState
 from main import VoiceAssistant
 
 
@@ -64,6 +65,10 @@ async def test_assistant_speech_to_response_pipeline():
     assistant = VoiceAssistant(
         audio=audio, stt=stt, tts=tts, llm=llm, skill_router=skill_router, event_bus=bus
     )
+    # Real assistants are IDLE once their loop starts; STARTING only covers
+    # construction. Mirror that here so the transition guard is exercised the
+    # way production uses it.
+    assistant._transition(AssistantState.IDLE)
 
     # 3. Setup event tracking
     received_events = []

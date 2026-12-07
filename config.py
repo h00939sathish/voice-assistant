@@ -187,6 +187,17 @@ MCP_SERVERS = {
 # Assistant personality
 ASSISTANT_NAME = "Buddy"
 
+# Character knobs (0.0–1.0 unless noted). The constitution clamps these, so a
+# value outside range is safe but visibly inert.
+PERSONALITY_SNARK_LEVEL = float(os.getenv("PERSONALITY_SNARK_LEVEL", "0.7"))
+PERSONALITY_VERBOSITY = float(os.getenv("PERSONALITY_VERBOSITY", "0.35"))
+PERSONALITY_FORMALITY = float(os.getenv("PERSONALITY_FORMALITY", "0.15"))
+PERSONALITY_TECHNICAL_DEPTH = float(os.getenv("PERSONALITY_TECHNICAL_DEPTH", "0.5"))
+# Mood survives restarts; set to "" to keep it in memory only.
+PERSONALITY_STATE_PATH = os.getenv(
+    "PERSONALITY_STATE_PATH", "~/.local/state/buddy/personality.json"
+)
+
 # Dashboard / user identity
 USER_NAME = os.getenv("USER_NAME", "sir")
 
