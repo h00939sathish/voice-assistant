@@ -383,7 +383,7 @@ class AgyProvider:
                 token in lowered
                 for token in ("auth", "sign in", "login", "credential", "unauthorized")
             ):
-                self.mark_unavailable("not signed in", cooldown=3600)
+                self.mark_unavailable("not signed in", cooldown=AGY_OFFLINE_COOLDOWN)
             else:
                 self.mark_unavailable(message, cooldown=120)
             return None
