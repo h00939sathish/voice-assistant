@@ -1060,8 +1060,9 @@ def main():
     api_thread.start()
     logger.info(f"   🌐 API server: http://localhost:{api_port}")
 
-    if args.headless:
-        logger.info("\U0001f680 Buddy running headless. Ctrl+C to stop.")
+    if args.headless or args.no_tray:
+        mode = "headless" if args.headless else "orb-only (no tray)"
+        logger.info(f"\U0001f680 Buddy running {mode}. Ctrl+C to stop.")
         try:
             while assistant_thread.is_alive():
                 time.sleep(1)

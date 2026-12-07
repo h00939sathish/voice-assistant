@@ -9,6 +9,7 @@ Refactored to separate modules:
 
 import json
 import logging
+import os
 import sys
 from multiprocessing import Process, Queue
 from pathlib import Path
@@ -286,6 +287,7 @@ if PYQT_AVAILABLE:
 
         def __init__(self, size: int = 200):
             super().__init__()
+            self.setWindowTitle("BuddyOrb")
             self._size = size
             self._state = OrbState.HIDDEN
             self._base_color = QColor(74, 144, 217, 220)
@@ -711,6 +713,12 @@ def _run_orb_process(queue: Queue):
     if not PYQT_AVAILABLE:
         logger.error("PyQt6 not available, orb process exiting")
         return
+
+    # Wayland gives no window positioning. Run the orb through XWayland so the
+    # compositor honours its geometry, then pin it with a Hyprland window rule.
+    if sys.platform.startswith("linux") and os.environ.get("DISPLAY"):
+        # Override "wayland;xcb" from the session: the orb needs XWayland.
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
 
     app = QApplication(sys.argv)
     app.setApplicationName("BuddyOrb")

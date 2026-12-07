@@ -62,16 +62,9 @@ class Particle:
         self.life = life
         self.max_life = life
         self.size = size
-        self.color = type(
-            "QColorCopy",
-            (),
-            {
-                "red": color.red(),
-                "green": color.green(),
-                "blue": color.blue(),
-                "alpha": color.alpha(),
-            },
-        )()
+        # Keep plain ints: QColor cannot be constructed at import time and a
+        # copy is all the renderer needs.
+        self.color = (color.red(), color.green(), color.blue())
 
     def update(self, dt: float) -> bool:
         self.x += self.vx * dt
@@ -125,10 +118,11 @@ class ParticleSystem:
 
     def draw(self, painter):
         for p in self._particles:
-            a = int(255 * p.alpha())
+            a = max(0, min(255, int(255 * p.alpha())))
             from PyQt6.QtGui import QColor
 
-            c = QColor(p.color.red(), p.color.green(), p.color.blue())
+            red, green, blue = p.color
+            c = QColor(red, green, blue)
             c.setAlpha(a)
             from PyQt6.QtCore import Qt
 
@@ -194,7 +188,7 @@ class OrbAnimations:
             glow_alpha = int(
                 (80 + (60 * self._audio_level)) * self._hover_glow_multiplier
             )
-        return glow_alpha
+        return max(0, min(255, glow_alpha))
 
     @property
     def pulse(self) -> float:

@@ -19,6 +19,11 @@ def parse_args() -> argparse.Namespace:
         help="Run without the Qt orb or system tray (voice loop only)",
     )
     parser.add_argument(
+        "--no-tray",
+        action="store_true",
+        help="Keep the orb but skip the system tray (Wayland has no tray host)",
+    )
+    parser.add_argument(
         "--config",
         type=Path,
         help="Path to custom config file",
