@@ -796,8 +796,17 @@ class LLMRouter(ILLMProvider):
         intent = await self._classify_intent(user_message)
         print(f"   🧠 Semantic Intent: {intent.upper()}")
 
+        agy = getattr(self._provider_registry, "agy", None)
+        agy_available = getattr(agy, "available", False) is True
+        agy_leads = (
+            action != "answer_direct"
+            and agy_available
+            and self._agy_eligible(user_message, action)
+            and self._should_lead_with_agy(intent)
+        )
+
         tools = []
-        if action != "answer_direct":
+        if action != "answer_direct" and not agy_leads:
             tools = await self._get_all_tools_async(
                 query=user_message, prefilter=not self._dynamic_tool_discovery
             )
