@@ -13,6 +13,7 @@ dependencies = [
     "google-genai>=1.0.0",
     "groq>=0.4.0",
     "openai>=1.0.0",
+    "agent-client-protocol>=1.1.0,<2",
     "pyaudio>=0.2.14; sys_platform == 'win32'",
     "sounddevice>=0.4.6",
     "numpy>=1.24.0",

@@ -226,6 +226,7 @@ class TestProviderRegistry:
         assert hasattr(registry, "nvidia")
         assert hasattr(registry, "gemini")
         assert hasattr(registry, "openrouter")
+        assert hasattr(registry, "agy")
 
     def test_get_all_providers_returns_list(self, registry):
         providers = registry.get_all_providers()
@@ -250,6 +251,11 @@ class TestProviderRegistry:
         providers = registry.get_all_providers()
         names = [p["name"] for p in providers]
         assert "Groq" in names
+
+    def test_get_all_providers_includes_agy(self, registry):
+        providers = registry.get_all_providers()
+        names = [p["name"] for p in providers]
+        assert "Agy" in names
 
     def test_get_all_providers_local_providers_marked(self, registry):
         providers = registry.get_all_providers()

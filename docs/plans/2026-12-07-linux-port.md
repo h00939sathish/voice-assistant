@@ -243,3 +243,21 @@ All five phases are implemented and live on this laptop (`feat/glados-personalit
 4. **Hyprland 0.57**: dispatchers are Lua expressions (`hl.dsp.exec_cmd`,
    `hl.dsp.window.close`, `hl.dsp.focus`); the backend falls back to the legacy
    string syntax on older releases.
+
+## Hybrid brain (2026-12-07)
+
+Buddy keeps `buddy-qwen4b` as the default for fast voice turns and desktop
+actions, and adds Antigravity through its supported ACP interface
+(`agy acp --agent buddy`).
+
+- `AGY_MODE=complex` routes complex, answer-only questions to Antigravity and
+  falls back to Qwen. `always` routes every answer-only turn there; `off`
+  disables the integration.
+- Desktop/tool commands are never sent to Antigravity; they stay on the local
+  skill router and Authority Gate.
+- Buddy generates its persona into
+  `~/.gemini/config/agents/buddy/agent.md`; the ACP session is kept warm and
+  denial-by-default handles any unexpected tool permission request.
+- Measured on this laptop: session warmup ~3 s, subsequent turns ~2.5-4 s,
+  versus ~11 s for a cold `agy --print` process per turn.
+- This uses ACP, not `agy --print` wrappers or OAuth credential reuse.

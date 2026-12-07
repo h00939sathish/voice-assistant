@@ -14,7 +14,7 @@ This provides recent changes, project status, and development context. Full guid
 
 - 🎤 **Wake Word Detection** - "Hey Jarvis" using openWakeWord
 - 🗣️ **VAD-based Listening** - Silero VAD detects when you stop speaking
-- 🧠 **Multi-provider LLM Router** - 8 providers (Ollama, LM Studio, Groq, NVIDIA, Gemini, OpenRouter, OpenCode, FreeLLMAPI) with automatic fallback chain
+- 🧠 **Multi-provider LLM Router** - 9 providers (Ollama, LM Studio, Groq, NVIDIA, Gemini, OpenRouter, OpenCode, FreeLLMAPI, Antigravity ACP) with automatic fallback chain
 - 🔊 **Streaming TTS Cascade** - ElevenLabs → edge-tts → Piper → pyttsx3 offline fallback
 - 🛡️ **Authority Gate** - risk-level approval for tool execution with a SQLite audit trail
 - 🔌 **MCP Client + Server** - tools over stdio with dynamic tool discovery
@@ -118,7 +118,7 @@ Windows-only desktop app (`python main.py`). Voice pipeline, in-process:
 ```
 mic → openWakeWord ("Hey Jarvis")
     → faster-whisper STT
-    → LLMRouter (8 providers with fallback chain)
+    → LLMRouter (9 providers with fallback chain)
     → SkillRouter / MCP tools (dynamic tool discovery)
     → AuthorityGate (risk levels + SQLite audit trail)
     → streaming TTS cascade (ElevenLabs → edge-tts → Piper → pyttsx3)
@@ -216,6 +216,36 @@ python3.12 -m venv .venv
   `WHISPER_DEVICE=cpu` to `.env` for the local Qwen setup.
 - Desktop automation details and phase notes:
   [`docs/plans/2026-12-07-linux-port.md`](docs/plans/2026-12-07-linux-port.md).
+
+### Antigravity hybrid brain (optional)
+
+Buddy can use an Antigravity subscription as a second brain while keeping Qwen
+local for fast turns and every desktop action.
+
+```bash
+# 1. sign in once (browser flow)
+agy
+
+# 2. enable the hybrid route in .env
+AGY_ENABLED=true
+AGY_MODE=complex          # complex | always | off
+AGY_THOUGHT_LEVEL=low     # low | medium | high
+```
+
+- `AGY_MODE=complex` sends complex, answer-only questions (why/explain/how,
+  comparisons) to Antigravity first and falls back to Qwen. `always` sends every
+  answer-only turn there; `off` disables it.
+- Desktop and tool commands never go to Antigravity. Buddy still executes those
+  through its local skill router and Authority Gate.
+- On first use Buddy writes its persona to
+  `~/.gemini/config/agents/buddy/agent.md` and opens an ACP session with
+  `agy acp --agent buddy`. The session is kept warm after startup, so measured
+  turn latency is roughly 2.5-4 s instead of paying process startup each time.
+- A complex turn costs Antigravity quota; run `agy usage` to check the weekly
+  and five-hour limits. If Antigravity is signed out or fails, Buddy pauses it
+  and answers with Qwen instead.
+- This uses the supported ACP interface. Do not wrap `agy --print` or reuse its
+  OAuth credentials from another application.
 
 ### Logs
 

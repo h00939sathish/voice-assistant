@@ -407,6 +407,22 @@ class VoiceAssistant:
         )
 
         self._start_keyboard_listener()
+        self._warm_agy_async()
+
+    def _warm_agy_async(self) -> None:
+        """Open the Antigravity session in the background after startup."""
+        warmup = getattr(self.llm, "warmup_agy", None)
+        if not callable(warmup) or not self._loop or not self._loop.is_running():
+            return
+
+        async def _warm() -> None:
+            await asyncio.sleep(2.0)
+            try:
+                await warmup()
+            except Exception as e:
+                logger.debug(f"Antigravity warmup skipped: {e}")
+
+        asyncio.run_coroutine_threadsafe(_warm(), self._loop)
 
     def _transition(self, new_state: AssistantState) -> None:
         if self.state != new_state:
@@ -891,6 +907,11 @@ class VoiceAssistant:
             logger.warning(f"Failed to cleanup MCPSkill: {e}")
 
         self._cancel_stt_unload()
+        if hasattr(self.llm, "close_agy"):
+            try:
+                self.llm.close_agy()
+            except Exception as e:
+                logger.debug(f"Antigravity shutdown skipped: {e}")
         if hasattr(self.stt, "unload_models"):
             try:
                 self.stt.unload_models()

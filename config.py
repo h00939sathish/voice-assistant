@@ -143,6 +143,34 @@ FREELLMAPI_API_KEY = os.getenv("FREELLMAPI_API_KEY", "")
 FREELLMAPI_BASE_URL = os.getenv("FREELLMAPI_BASE_URL", "http://127.0.0.1:3001/v1")
 FREELLMAPI_MODEL = os.getenv("FREELLMAPI_MODEL", "auto")
 
+# Antigravity ACP (hybrid cloud brain)
+# AGY_MODE: "off" | "complex" (complex answer-only turns lead with agy,
+# local Qwen is the fallback) | "always" (every answer-only turn leads with agy)
+AGY_ENABLED = os.getenv("AGY_ENABLED", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+AGY_MODE = os.getenv("AGY_MODE", "complex").strip().lower()
+if AGY_MODE not in {"off", "complex", "always"}:
+    AGY_MODE = "complex"
+AGY_BIN = os.getenv("AGY_BIN", "agy")
+AGY_AGENT = os.getenv("AGY_AGENT", "buddy")
+AGY_AGENT_DIR = os.path.expanduser(
+    os.getenv("AGY_AGENT_DIR", "~/.gemini/config/agents")
+)
+AGY_WORKSPACE = os.path.expanduser(
+    os.getenv("AGY_WORKSPACE", "~/.local/share/buddy/agy")
+)
+AGY_THOUGHT_LEVEL = os.getenv("AGY_THOUGHT_LEVEL", "low").strip().lower()
+AGY_TIMEOUT = float(os.getenv("AGY_TIMEOUT", "20"))
+AGY_OFFLINE_COOLDOWN = int(os.getenv("AGY_OFFLINE_COOLDOWN", "600"))
+AGY_INSTALL_AGENT = os.getenv("AGY_INSTALL_AGENT", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+
 # LM Studio settings (local OpenAI-compatible API)
 LMSTUDIO_HOST = os.getenv("LMSTUDIO_HOST", "http://localhost:1234/v1")
 LMSTUDIO_MODEL = os.getenv("LMSTUDIO_MODEL", "falcon-h1r-7b")  # Model name in LM Studio

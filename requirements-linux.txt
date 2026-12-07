@@ -19,6 +19,7 @@ google-generativeai>=0.8.0
 google-genai>=1.0.0
 groq>=0.4.0
 openai>=1.0.0
+agent-client-protocol>=1.1.0,<2
 
 # Audio / STT / VAD
 sounddevice>=0.4.6

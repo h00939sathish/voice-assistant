@@ -10,6 +10,7 @@ google-genai>=1.0.0
 # LLM Providers
 groq>=0.4.0
 openai>=1.0.0
+agent-client-protocol>=1.1.0,<2
 
 # Audio processing
 pyaudio>=0.2.14

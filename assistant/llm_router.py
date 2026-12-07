@@ -31,6 +31,8 @@ from assistant.personality import PersonalityEngine
 from assistant.task_executor import TaskState, TaskStep
 from assistant.tool_runner import ToolRunner, ToolStatus
 from config import (
+    AGY_MODE,
+    AGY_TIMEOUT,
     DYNAMIC_TOOL_DISCOVERY_ENABLED,
     DYNAMIC_TOOL_DISCOVERY_TOP_K,
     LLM_PRIORITY_MODE,
@@ -95,6 +97,70 @@ class LLMRouter(ILLMProvider):
         "scan",
         "launch",
         "close",
+    }
+
+    _CONVERSATIONAL_STARTS = (
+        "who ",
+        "what ",
+        "why ",
+        "how ",
+        "when ",
+        "where ",
+        "which ",
+        "whose ",
+        "explain ",
+        "describe ",
+        "define ",
+        "compare ",
+        "tell me ",
+        "summarize ",
+        "summarise ",
+        "analyze ",
+        "analyse ",
+        "calculate ",
+    )
+
+    _CONVERSATIONAL_HINTS = (
+        "difference between",
+        "meaning of",
+        "pros and cons",
+        "in simple terms",
+        "for a beginner",
+    )
+
+    # Live-data nouns belong to Buddy's local skills.  A conceptual question
+    # containing one of these is still a tool turn, even if it starts with
+    # "explain" or "compare".
+    _AGY_EXCLUDED_TERMS = {
+        "weather",
+        "forecast",
+        "temperature",
+        "rain",
+        "news",
+        "headline",
+        "email",
+        "calendar",
+        "spotify",
+        "song",
+        "music",
+        "file",
+        "folder",
+        "screen",
+        "screenshot",
+        "volume",
+        "battery",
+        "cpu",
+        "ram",
+        "disk",
+        "reminder",
+        "timer",
+        "alarm",
+        "clipboard",
+        "window",
+        "app",
+        "application",
+        "time",
+        "date",
     }
 
     _CHAT_TIMEOUT = 12.0
@@ -253,22 +319,7 @@ class LLMRouter(ILLMProvider):
     def _build_messages(
         self, user_message: str, history: list[dict[str, str]]
     ) -> list[dict[str, str]]:
-        memory_prompt = ""
-
-        if self.long_term_memory and not self._should_skip_memory(user_message):
-            try:
-                facts = self.long_term_memory.get_facts_for_prompt(query=user_message)
-                if facts:
-                    memory_prompt += "\n\nKNOWN FACTS:\n" + facts
-
-                relationships = self.long_term_memory.get_relationship_context(
-                    user_message
-                )
-                if relationships:
-                    memory_prompt += "\n\nKNOWN RELATIONSHIPS:\n" + relationships
-            except Exception:
-                pass
-
+        memory_prompt = self._memory_context(user_message)
         messages = [
             {"role": "system", "content": self.personality.system_prompt(memory_prompt)}
         ]
@@ -283,6 +334,66 @@ class LLMRouter(ILLMProvider):
 
         messages.append({"role": "user", "content": user_message})
         return messages
+
+    def _memory_context(self, user_message: str) -> str:
+        """Long-term facts formatted for either Qwen or Antigravity."""
+        memory_prompt = ""
+        if self.long_term_memory and not self._should_skip_memory(user_message):
+            try:
+                facts = self.long_term_memory.get_facts_for_prompt(query=user_message)
+                if facts:
+                    memory_prompt += "\n\nKNOWN FACTS:\n" + facts
+
+                relationships = self.long_term_memory.get_relationship_context(
+                    user_message
+                )
+                if relationships:
+                    memory_prompt += "\n\nKNOWN RELATIONSHIPS:\n" + relationships
+            except Exception:
+                pass
+        return memory_prompt
+
+    @staticmethod
+    def _should_lead_with_agy(intent: str) -> bool:
+        """Complex answer-only turns go to Antigravity first; local is fallback."""
+        if AGY_MODE == "always":
+            return True
+        return AGY_MODE == "complex" and intent == "complex"
+
+    def _agy_eligible(self, user_message: str, action: str) -> bool:
+        """Whether an answer-only turn can be handed to Antigravity.
+
+        ``_decide_action`` labels most sentences longer than four words as
+        ``single_tool`` because the local model may need tool discovery.  A
+        conversational question without an action verb or a matched skill is
+        still answer-only, so it is safe to route to Antigravity.
+        """
+        if action == "answer_direct":
+            return True
+        if action not in {"single_tool", "multi_step"}:
+            return False
+
+        lower = user_message.lower().strip()
+        words = set(re.findall(r"[a-z']+", lower))
+        if words & self._ACTION_VERBS:
+            return False
+        if words & self._AGY_EXCLUDED_TERMS:
+            return False
+
+        try:
+            from assistant.skills_registry import SkillsRegistry
+
+            matched = SkillsRegistry.match_skill(user_message)
+            if matched and getattr(matched, "name", "") != "mcp":
+                return False
+        except Exception:
+            pass
+
+        if lower.endswith("?"):
+            return True
+        if lower.startswith(self._CONVERSATIONAL_STARTS):
+            return True
+        return any(hint in lower for hint in self._CONVERSATIONAL_HINTS)
 
     @staticmethod
     def _tool_name_from_schema(schema: dict[str, Any]) -> str:
@@ -662,7 +773,11 @@ class LLMRouter(ILLMProvider):
                 self._tool_name_from_schema,
             )
         return await self._provider_registry.with_timeout(
-            coro, name, has_tools, self._CHAT_TIMEOUT, self._TOOL_TIMEOUT
+            coro,
+            name,
+            has_tools,
+            AGY_TIMEOUT if name == "Agy" else self._CHAT_TIMEOUT,
+            self._TOOL_TIMEOUT,
         )
 
     async def chat(
@@ -715,6 +830,14 @@ class LLMRouter(ILLMProvider):
             elif pname == "FreeLLMAPI":
                 available = p["provider"].client is not None
                 handler = self._chat_freellmapi
+            elif pname == "Agy":
+                # Antigravity is an agent with its own tools; only use it for
+                # answer-only turns so Buddy's local desktop tools remain in
+                # charge of actions.
+                if not self._agy_eligible(user_message, action):
+                    continue
+                available = p["provider"].available
+                handler = self._chat_agy
             else:
                 continue
 
@@ -730,6 +853,17 @@ class LLMRouter(ILLMProvider):
             )
 
         sorted_providers = self._fallback_config.sort_providers(base_providers, intent)
+
+        # Hybrid mode: a complex answer-only question leads with Antigravity;
+        # every other provider (including local Qwen) remains the fallback.
+        if self._should_lead_with_agy(intent):
+            agy_first = [
+                item for item in sorted_providers if item[0] == "Agy" and item[2]
+            ]
+            if agy_first:
+                sorted_providers = agy_first + [
+                    item for item in sorted_providers if item[0] != "Agy"
+                ]
 
         for name, method, is_avail in sorted_providers:
             if not is_avail:
@@ -905,6 +1039,30 @@ class LLMRouter(ILLMProvider):
         self, provider, build_messages_fn, user_message, history, tools=None
     ):
         return await chat_gemini(provider, build_messages_fn, user_message, history)
+
+    async def _chat_agy(
+        self, provider, build_messages_fn, user_message, history, tools=None, *args, **kwargs
+    ):
+        answer = await provider.ask(
+            user_message,
+            history=history or [],
+            context=self._memory_context(user_message),
+        )
+        if answer:
+            print(f"   🛰️ Antigravity answered ({len(answer)} chars)")
+        return answer
+
+    async def warmup_agy(self) -> bool:
+        """Open the Antigravity ACP session before the first complex question."""
+        provider = getattr(self._provider_registry, "agy", None)
+        if provider is None or not hasattr(provider, "warmup"):
+            return False
+        return await provider.warmup()
+
+    def close_agy(self) -> None:
+        provider = getattr(self._provider_registry, "agy", None)
+        if provider is not None and hasattr(provider, "close"):
+            provider.close()
 
 
     async def _stream_provider(self, name: str, method, messages: list[dict], tools=None):
