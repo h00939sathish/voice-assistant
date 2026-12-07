@@ -165,6 +165,12 @@ async def test_ollama_falls_back_to_second_base_model():
     router._provider_registry.ollama._available = True
     router._dynamic_tool_discovery = False
     router._ollama_model_names = ["phi4-mini:latest", "qwen3.5:4b-q4_K_M"]
+    # The provider reads its own model list, so pin it here instead of relying on
+    # the ambient OLLAMA_MODELS config (which a local .env may override).
+    router._provider_registry.ollama._model_names = [
+        "phi4-mini:latest",
+        "qwen3.5:4b-q4_K_M",
+    ]
 
     with patch("ollama.chat") as mock_chat:
         mock_chat.side_effect = [
@@ -234,6 +240,34 @@ async def test_ollama_multi_tool_batch_uses_task_executor():
             assert len(batch_calls) == 2
             assert batch_calls[0]["name"] == "mock_weather"
             assert batch_calls[1]["args"]["city"] == "Paris"
+
+
+@pytest.mark.asyncio
+async def test_ollama_chat_disables_thinking_by_default():
+    """Hybrid-reasoning models must answer directly, or voice turns take ~80s."""
+    router = LLMRouter(prefer_local=True)
+    router._check_ollama = MagicMock(return_value=True)
+    router._provider_registry.ollama._available = True
+
+    final_msg = {"role": "assistant", "content": "Online."}
+    with patch("ollama.chat", return_value={"message": final_msg}) as mock_chat:
+        await router.chat("Are you online?")
+
+    assert mock_chat.call_args.kwargs.get("think") is False
+
+
+@pytest.mark.asyncio
+async def test_ollama_chat_omits_think_when_disabled_in_config():
+    router = LLMRouter(prefer_local=True)
+    router._check_ollama = MagicMock(return_value=True)
+    router._provider_registry.ollama._available = True
+
+    final_msg = {"role": "assistant", "content": "Online."}
+    with patch("assistant.llm_providers.OLLAMA_DISABLE_THINKING", False):
+        with patch("ollama.chat", return_value={"message": final_msg}) as mock_chat:
+            await router.chat("Are you online?")
+
+    assert "think" not in mock_chat.call_args.kwargs
 
 
 if __name__ == "__main__":

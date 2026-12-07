@@ -50,6 +50,7 @@ pip install -r requirements.txt
 # LLM Settings
 GEMINI_API_KEY=your_api_key_here
 OLLAMA_MODELS=phi4-mini:latest,qwen3.5:4b-q4_K_M
+OLLAMA_DISABLE_THINKING=true  # skip thinking traces; required for voice latency
 WHISPER_MODEL=base
 LLM_PRIORITY_MODE=local_first  # local_first | cloud_first | online_only
 

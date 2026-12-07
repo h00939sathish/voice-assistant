@@ -20,6 +20,7 @@ from config import (
     LMSTUDIO_HOST,
     LMSTUDIO_MODEL,
     NVIDIA_MODEL,
+    OLLAMA_DISABLE_THINKING,
     OLLAMA_KEEP_ALIVE,
     OLLAMA_MODEL,
     OLLAMA_MODELS,
@@ -463,6 +464,7 @@ async def _chat_ollama_with_model(
             messages=messages,
             tools=available_tools if available_tools else None,
             keep_alive=provider._keep_alive,
+            **({"think": False} if OLLAMA_DISABLE_THINKING else {}),
         )
 
         message = response["message"]
@@ -1024,7 +1026,8 @@ async def stream_ollama(provider, messages, tools=None):
             model=model_name,
             messages=messages,
             stream=True,
-            options={"temperature": 0.7}
+            options={"temperature": 0.7},
+            **({"think": False} if OLLAMA_DISABLE_THINKING else {}),
         )
 
         for chunk in response_stream:

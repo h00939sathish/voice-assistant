@@ -232,6 +232,15 @@ MIC_IDLE_RELEASE_AFTER = float(os.getenv("MIC_IDLE_RELEASE_AFTER", "6.0"))
 LOW_MEMORY_MODE = os.getenv("LOW_MEMORY_MODE", "false").lower() in {"1", "true", "yes"}
 LOW_MEMORY_UNLOAD_DELAY_SEC = float(os.getenv("LOW_MEMORY_UNLOAD_DELAY_SEC", "2.0"))
 OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "0s" if LOW_MEMORY_MODE else "5m")
+# Hybrid-reasoning models (qwen3.5, deepseek-r1, gpt-oss, ...) emit a long thinking
+# trace before the answer. On local hardware that costs tens of seconds per turn,
+# which is unusable for voice. think=false asks the server for the answer only;
+# models without thinking support simply ignore it.
+OLLAMA_DISABLE_THINKING = os.getenv("OLLAMA_DISABLE_THINKING", "true").lower() in {
+    "1",
+    "true",
+    "yes",
+}
 
 # Long-term Memory Settings
 ENABLE_LONG_TERM_MEMORY = True
