@@ -102,14 +102,14 @@ def test_focus_and_close_window(fake_tools):
     assert backend.focus_window("firefox")
     assert backend.close_window("0xdef456")
     calls = _calls(log)
-    assert "hyprctl dispatch focuswindow address:0xabc123" in calls
-    assert "hyprctl dispatch closewindow address:0xdef456" in calls
+    assert 'hyprctl dispatch hl.dsp.focus({ window = "address:0xabc123" })' in calls
+    assert 'hyprctl dispatch hl.dsp.window.close({ window = "address:0xdef456" })' in calls
 
 
 def test_move_window(fake_tools):
     backend, log, _ = fake_tools
     assert backend.move_window("foot", 3)
-    assert "hyprctl dispatch movetoworkspace 3,address:0xdef456" in _calls(log)
+    assert 'hyprctl dispatch hl.dsp.window.move({ workspace = "3", window = "address:0xdef456" })' in _calls(log)
 
 
 def test_type_text(fake_tools):
@@ -183,6 +183,6 @@ def test_open_app_from_desktop_file(tmp_path, monkeypatch):
 
     backend = hyprland.HyprlandBackend()
     assert backend.open_app("firefox")
-    assert "hyprctl dispatch exec -- firefox" in _calls(log)
+    assert 'hyprctl dispatch hl.dsp.exec_cmd("firefox")' in _calls(log)
     assert not backend.open_app("hidden")
     assert "hidden" not in backend._app_table()

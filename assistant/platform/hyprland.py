@@ -10,6 +10,7 @@ from __future__ import annotations
 import configparser
 import json
 import logging
+import os
 import shlex
 import shutil
 import subprocess
@@ -76,6 +77,23 @@ def _run(args: list[str], *, input_text: str | None = None, timeout: float = 5.0
     except (OSError, subprocess.SubprocessError) as exc:
         logger.debug("command failed %s: %s", args, exc)
         return None
+
+
+def _lua_str(value: str) -> str:
+    """Quote a Python string as a Lua string literal."""
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+    return f'"{escaped}"'
+
+
+def _dispatch(expression: str) -> bool:
+    """Run a Hyprland 0.57+ Lua dispatcher expression."""
+    result = _run(["hyprctl", "dispatch", expression])
+    return bool(result and result.returncode == 0)
 
 
 def _desktop_exec(command: str) -> list[str]:
@@ -191,7 +209,11 @@ class HyprlandBackend:
         return False
 
     def _dispatch_exec(self, argv: list[str]) -> bool:
-        result = _run(["hyprctl", "dispatch", "exec", "--", shlex.join(argv)])
+        command = shlex.join(argv)
+        if _dispatch(f"hl.dsp.exec_cmd({_lua_str(command)})"):
+            return True
+        # Older Hyprland releases still accept the legacy dispatch form.
+        result = _run(["hyprctl", "dispatch", "exec", "--", command])
         return bool(result and result.returncode == 0)
 
     # -- windows -------------------------------------------------------------
@@ -237,6 +259,8 @@ class HyprlandBackend:
         window = self._match(match)
         if window is None:
             return False
+        if _dispatch(f'hl.dsp.focus({{ window = "address:{window.id}" }})'):
+            return True
         result = _run(
             ["hyprctl", "dispatch", "focuswindow", f"address:{window.id}"]
         )
@@ -246,6 +270,8 @@ class HyprlandBackend:
         window = self._match(match)
         if window is None:
             return False
+        if _dispatch(f'hl.dsp.window.close({{ window = "address:{window.id}" }})'):
+            return True
         result = _run(
             ["hyprctl", "dispatch", "closewindow", f"address:{window.id}"]
         )
@@ -255,6 +281,12 @@ class HyprlandBackend:
         window = self._match(match)
         if window is None:
             return False
+        expression = (
+            f'hl.dsp.window.move({{ workspace = "{workspace}", '
+            f'window = "address:{window.id}" }})'
+        )
+        if _dispatch(expression):
+            return True
         result = _run(
             [
                 "hyprctl",
@@ -304,11 +336,31 @@ class HyprlandBackend:
             return False
         codes = {"left": "0xC0", "right": "0xC1", "middle": "0xC2"}
         code = codes.get(button.lower(), "0xC0")
-        moved = _run(["ydotool", "mousemove", "--absolute", str(x), str(y)])
-        if moved is None or moved.returncode != 0:
+        env = dict(os.environ)
+        env.setdefault("YDOTOOL_SOCKET", "/run/ydotoold.socket")
+        try:
+            moved = subprocess.run(
+                ["ydotool", "mousemove", "--absolute", str(x), str(y)],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+                env=env,
+            )
+            if moved.returncode != 0:
+                return False
+            clicked = subprocess.run(
+                ["ydotool", "click", code],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+                env=env,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("ydotool failed: %s", exc)
             return False
-        clicked = _run(["ydotool", "click", code])
-        return bool(clicked and clicked.returncode == 0)
+        return clicked.returncode == 0
 
     # -- screen and clipboard ------------------------------------------------
 
@@ -339,8 +391,23 @@ class HyprlandBackend:
 
     def clipboard_set(self, text: str) -> bool:
         self._require("clipboard")
-        result = _run(["wl-copy"], input_text=text, timeout=5)
-        return bool(result and result.returncode == 0)
+        # wl-copy forks a child that keeps serving the clipboard and inherits
+        # stdio. Do not capture its output, or the pipe never reaches EOF and
+        # subprocess.run waits for the timeout. (-f is the opposite: foreground.)
+        try:
+            result = subprocess.run(
+                ["wl-copy"],
+                input=text,
+                text=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("wl-copy failed: %s", exc)
+            return False
+        return result.returncode == 0
 
     # -- system --------------------------------------------------------------
 

@@ -464,6 +464,15 @@ class ComputerUseSkill(BaseSkill):
                 closed = await asyncio.to_thread(backend.close_window, target)
                 return f"Closed {target}." if closed else f"No window matching '{target}' found."
             result = subprocess.run(
+                ["hyprctl", "dispatch", "hl.dsp.window.close()"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if result.returncode == 0:
+                return "Closed the active window."
+            result = subprocess.run(
                 ["hyprctl", "dispatch", "killactive"],
                 capture_output=True,
                 text=True,
@@ -474,7 +483,11 @@ class ComputerUseSkill(BaseSkill):
 
         if action == "maximize":
             result = subprocess.run(
-                ["hyprctl", "dispatch", "fullscreen", "1"],
+                [
+                    "hyprctl",
+                    "dispatch",
+                    'hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })',
+                ],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -484,7 +497,11 @@ class ComputerUseSkill(BaseSkill):
 
         if action == "restore":
             result = subprocess.run(
-                ["hyprctl", "dispatch", "fullscreen", "0"],
+                [
+                    "hyprctl",
+                    "dispatch",
+                    'hl.dsp.window.fullscreen({ mode = "maximized", action = "unset" })',
+                ],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -493,14 +510,7 @@ class ComputerUseSkill(BaseSkill):
             return "Restored." if result.returncode == 0 else "Could not restore the window."
 
         if action == "show_desktop":
-            result = subprocess.run(
-                ["hyprctl", "dispatch", "workspace", "special:desktop"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
-            return "Showing the desktop." if result.returncode == 0 else "Could not show the desktop."
+            return "Showing the desktop is not supported on Hyprland yet."
 
         return f"Window action '{action}' is not supported on Hyprland."
 
