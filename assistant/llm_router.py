@@ -274,7 +274,12 @@ class LLMRouter(ILLMProvider):
         ]
 
         if history:
-            messages.extend(history)
+            # Some chat templates (Qwen) only allow one system message at index
+            # 0. Older fact extraction wrote facts into history as system
+            # turns, so drop any that are still persisted.
+            messages.extend(
+                msg for msg in history if msg.get("role") != "system"
+            )
 
         messages.append({"role": "user", "content": user_message})
         return messages

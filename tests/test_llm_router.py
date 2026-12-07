@@ -129,6 +129,17 @@ class TestLLMRouterBuildMessages:
         assert len(result) > 2
         assert result[-1]["role"] == "user"
 
+    def test_build_messages_drops_system_turns_from_history(self, router):
+        history = [
+            {"role": "system", "content": "FACT: stale fact"},
+            {"role": "user", "content": "Previous message"},
+            {"role": "assistant", "content": "Previous response"},
+        ]
+        result = router._build_messages("Hello", history)
+        roles = [m["role"] for m in result]
+        assert roles.count("system") == 1
+        assert roles[0] == "system"
+
     def test_should_skip_memory_for_time_query(self, router):
         assert router._should_skip_memory("what time is it") is True
 
