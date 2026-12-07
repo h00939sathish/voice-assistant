@@ -91,6 +91,28 @@ Rules:
 4. Windows behavior stays byte-for-byte: `platform/windows.py` delegates to the
    existing code paths, which keep their current tests.
 
+## Status (2026-12-07)
+
+All five phases are implemented and live on this laptop (`feat/glados-personality`).
+
+- **Phase 0** — `requirements-linux.txt`, `scripts/doctor.py` (28 checks),
+  venv deps installed, wake models downloaded, pacman: `ydotool`, `playerctl`,
+  `espeak-ng`.
+- **Phase 1** — Windows imports guarded; `tests/test_linux_imports.py`.
+- **Phase 2** — `--headless`, `HeadlessUI`, `POST /api/wake`; voice round trip
+  verified end to end.
+- **Phase 3** — `assistant/platform/` Hyprland backend; `computer_use`,
+  clipboard and app scanner use it. Live-tested: launch/focus/close/type,
+  screenshot, notifications, volume, clipboard. Hyprland 0.57 uses Lua
+  dispatcher expressions (`hl.dsp.*`); legacy dispatchers kept as fallback.
+  `ydotoold` runs as a system unit with `/run/ydotoold.socket`.
+- **Phase 4** — Orb runs through XWayland (`QT_QPA_PLATFORM=xcb`), window class
+  and title `BuddyOrb`, pinned/floating/no-focus via
+  `~/.config/hypr/buddy.lua`. Tray skipped (`--no-tray`).
+- **Phase 5** — `~/.config/systemd/user/buddy.service` (graphical-session,
+  restarts on failure), `~/.local/bin/buddy-wake`, binding
+  `SUPER + ALT + J` in `~/.config/hypr/bindings.lua`.
+
 ## Phases
 
 ### Phase 0 — Environment (½ evening)
@@ -164,8 +186,9 @@ Rules:
 
 - `~/.config/systemd/user/buddy.service` (headless, `Restart=on-failure`),
   `buddy-dashboard.service` optional.
-- Hyprland binds in `~/.config/hypr/bindings.conf` (Omarchy-style):
-  `SUPER, SPACE` → wake, `SUPER SHIFT, SPACE` → toggle wake word.
+- Hyprland binds in `~/.config/hypr/bindings.lua` (Lua config):
+  `SUPER + ALT + J` → wake (`~/.local/bin/buddy-wake`). Wake word stays
+  hands-free; no separate toggle binding.
 - Doc update in README; PKGBUILD in `omarchy-pkgs` only if it becomes permanent.
 
 ## Risks and decisions
@@ -211,8 +234,12 @@ Rules:
 
 ## Decisions (2026-12-07)
 
-1. **Scope**: M1 only — Phases 0–2. Voice loop first; desktop control and orb later.
-2. **Orb** (Phase 4, deferred): XWayland with Hyprland window rules. Reuse the
-   existing PyQt6 overlay; a Quickshell widget stays a later option.
+1. **Scope**: all five phases delivered on Omarchy; Windows behavior preserved
+   through `assistant/platform/windows.py` and guarded imports.
+2. **Orb**: XWayland with Hyprland window rules (class/title `BuddyOrb`).
+   Quickshell stays the long-term Wayland-native option.
 3. **TTS**: edge-tts primary (keeps `en-US-AriaNeural`, the current voice) with
    Piper as the offline fallback. Voice unchanged, per the original request.
+4. **Hyprland 0.57**: dispatchers are Lua expressions (`hl.dsp.exec_cmd`,
+   `hl.dsp.window.close`, `hl.dsp.focus`); the backend falls back to the legacy
+   string syntax on older releases.

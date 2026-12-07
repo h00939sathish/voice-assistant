@@ -178,9 +178,43 @@ Use these for reliable daily usage:
 .\briefing.ps1
 ```
 
+## Linux (Omarchy / Hyprland)
+
+Buddy also runs on Arch + Hyprland. The Windows path is untouched; Linux uses
+`assistant/platform/hyprland.py` for apps, windows, typing, clipboard,
+screenshots, notifications, volume and media.
+
+```bash
+# one-time setup (Python 3.12 venv)
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements-linux.txt
+
+# preflight: audio, ollama model, wake word, TTS, desktop tools
+.venv/bin/python scripts/doctor.py
+
+# run with the orb, no system tray (Wayland has no tray host)
+.venv/bin/python main.py --no-tray
+
+# run without any UI
+.venv/bin/python main.py --headless
+```
+
+- The orb runs through XWayland so it can position itself. A Hyprland rule in
+  `~/.config/hypr/buddy.lua` keeps it floating, pinned and out of focus.
+- `systemctl --user enable --now buddy` starts it with the graphical session
+  (`~/.config/systemd/user/buddy.service`).
+- `SUPER + ALT + J` triggers a listening turn (`~/.local/bin/buddy-wake`); the
+  “hey jarvis” wake word works hands-free.
+- Add `OLLAMA_MODELS=buddy-qwen4b`, `OLLAMA_DISABLE_THINKING=true` and
+  `WHISPER_DEVICE=cpu` to `.env` for the local Qwen setup.
+- Desktop automation details and phase notes:
+  [`docs/plans/2026-12-07-linux-port.md`](docs/plans/2026-12-07-linux-port.md).
+
 ## Limitations
 
-- **Windows only** — relies on the `keyboard` hotkey library, `pywinauto`, `pyttsx3`, and Windows default-audio handling; no macOS/Linux support.
+- **Windows-first** — Windows extras (system tray, `keyboard` hotkeys, UIA
+  automation) are Windows-only. Linux uses the Hyprland backend instead; the
+  system tray is skipped and the orb runs under XWayland.
 - Dashboard Memory panel currently shows only the configured user name; projects/recent/pinned are placeholders (`dashboard/app.py` `/api/memory`).
 - Dashboard Active Model panel's context/latency/token stats are not wired yet (shown as "—").
 - Piper TTS is skipped unless `PIPER_VOICE_PATH` (and Piper config) are set in `.env`.
