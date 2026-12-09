@@ -45,11 +45,35 @@ the 3050 as an integrated GPU (`compute=0.0`) and drops it.
 - [x] Make LLM timeouts configurable so a slow box is not cut off at 12 s
 - [x] Add `scripts/windows/fix_ollama_perf.ps1` (rebuild model at 4k, update `.env`)
 - [x] Document the HDD move and Defender exclusions
-- [ ] Run the script on Windows
-- [ ] Verify `ollama ps` shows `CONTEXT 4096` and a higher GPU share
+- [x] Create `jarvis-4b-fast` (4096) and point the Windows `.env` at it, offline from Linux
+- [x] Verify the new tag with Ollama 0.40.21 against the Windows model store
+- [ ] Restart Ollama on Windows and confirm `ollama ps` shows `CONTEXT 4096`
 - [ ] Move the checkout to `C:` (NVMe) if startup speed matters
 
-## Running the fix on Windows
+## Applied from Linux (offline, 2026-12-10)
+
+The Windows disk can be mounted read-write from the Linux side of the dual
+boot, so the model tag and `.env` were fixed without booting Windows. No
+`ollama create` is needed: a tag is a manifest plus content-addressed blobs, so
+
+1. the params blob of `jarvis-4b` was rewritten with `num_ctx 4096` (everything
+   else untouched), hashed with SHA-256 and stored as a new blob;
+2. the manifest was copied to `library/jarvis-4b-fast/latest` with the new
+   digest and size;
+3. `D:\projects\JARVIS\voice-assistant\.env` was pointed at `jarvis-4b-fast`
+   (also the unused `OLLAMA_FAST_MODEL` / `OLLAMA_BIG_MODEL` aliases) and given
+   `LLM_CHAT_TIMEOUT=45` / `LLM_TOOL_TIMEOUT=120`.
+
+The tag was then validated against the Windows model store with a temporary
+Ollama 0.40.21 server (`OLLAMA_MODELS=<Windows>\.ollama\models`):
+`ollama show jarvis-4b-fast --parameters` reports `num_ctx 4096`, and a run
+reports `22%/78% CPU/GPU`, `CONTEXT 4096`, `34.7 tok/s` — the same placement as
+the Linux reference. The staging weights are identical
+(`sha256:79e28ec…`), so nothing was copied or re-downloaded.
+
+Only the Ollama restart and the end-to-end Buddy check still need Windows.
+
+## Running the PowerShell variant instead
 
 ```powershell
 cd D:\projects\JARVIS\voice-assistant
@@ -60,10 +84,15 @@ git show origin/feat/glados-personality:scripts/windows/fix_ollama_perf.ps1 |
 powershell -ExecutionPolicy Bypass -File .\scripts\windows\fix_ollama_perf.ps1
 ```
 
-The script rebuilds the model as `<name>-fast` with `num_ctx 4096`, points
-`.env` at it (including the `OLLAMA_FAST_MODEL` / `OLLAMA_BIG_MODEL` aliases
-when they reference the same model), sets `OLLAMA_VULKAN=false` for the user,
-restarts Ollama and prints `ollama ps`.
+This is only needed if the offline changes are lost (for example after a fresh
+Ollama install) or if you prefer `ollama create`. The script rebuilds the model
+as `<name>-fast` with `num_ctx 4096`, points `.env` at it, sets
+`OLLAMA_VULKAN=false` for the user, restarts Ollama and prints `ollama ps`.
+
+Note that the Windows desktop app starts Ollama with
+`OLLAMA_CONTEXT_LENGTH=16384` in its environment. That value is only a default
+for models without a `num_ctx`; the model parameter wins (verified: a 4096 model
+still reports `CONTEXT 4096` with 16384 in the server environment).
 
 `LLM_CHAT_TIMEOUT=45` / `LLM_TOOL_TIMEOUT=120` are written to `.env` as well.
 They only take effect once this branch is on the Windows checkout; on the old
