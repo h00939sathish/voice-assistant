@@ -43,7 +43,7 @@ Google Calendar and Spotify work when their credentials are configured; without 
 ## Installation
 
 ```bash
-cd c:\Users\h0093\Documents\new
+cd C:\Users\h0093\Documents\voice-assistant
 python -m venv venv
 .\venv\Scripts\activate
 pip install -r requirements.txt
