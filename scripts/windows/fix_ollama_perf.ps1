@@ -175,6 +175,8 @@ Write-Ok "LLM_CHAT_TIMEOUT=45, LLM_TOOL_TIMEOUT=120"
 
 Write-Step "Disabling the Vulkan backend for this user"
 [Environment]::SetEnvironmentVariable("OLLAMA_VULKAN", "false", "User")
+# Also set it for this process so the Ollama app we launch below inherits it.
+$env:OLLAMA_VULKAN = "false"
 Write-Ok "OLLAMA_VULKAN=false (takes effect on the next Ollama start)"
 
 # ---------------------------------------------------------------- restart
@@ -187,7 +189,9 @@ if (-not $NoRestart) {
 
     $app = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama app.exe"
     if (Test-Path $app) {
-        Start-Process -FilePath $app | Out-Null
+        if (-not (Get-Process -Name "ollama app" -ErrorAction SilentlyContinue)) {
+            Start-Process -FilePath $app | Out-Null
+        }
     }
     else {
         Write-Warn "Ollama desktop app not found; start it from the Start menu."
