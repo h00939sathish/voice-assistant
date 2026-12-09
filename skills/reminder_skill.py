@@ -427,47 +427,217 @@ class ReminderSkill(BaseSkill):
                 pass
         return f"Cancelled reminder: '{msg}'."
 
+    _NUMBER_WORDS = {
+        "zero": 0,
+        "oh": 0,
+        "one": 1,
+        "two": 2,
+        "three": 3,
+        "four": 4,
+        "five": 5,
+        "six": 6,
+        "seven": 7,
+        "eight": 8,
+        "nine": 9,
+        "ten": 10,
+        "eleven": 11,
+        "twelve": 12,
+        "thirteen": 13,
+        "fourteen": 14,
+        "fifteen": 15,
+        "sixteen": 16,
+        "seventeen": 17,
+        "eighteen": 18,
+        "nineteen": 19,
+        "twenty": 20,
+        "thirty": 30,
+        "forty": 40,
+        "fifty": 50,
+    }
+
+    _DURATION_RE = re.compile(
+        r"\bin\s+"
+        r"(?:(?P<amount>\d+(?:\.\d+)?|an?|half\s+an?|half|"
+        r"[a-z]+(?:[\s-][a-z]+)?)\s+)?"
+        r"(?P<unit>seconds?|secs?|minutes?|mins?|hours?|hrs?)\b",
+        re.IGNORECASE,
+    )
+
+    _MERIDIEM_RE = re.compile(r"(?<![a-z])([ap])\.?\s?m\.?(?![a-z])")
+
+    @classmethod
+    def _word_number(cls, token: str) -> int | None:
+        """Turn 'seven', 'twenty five' or '45' into a number."""
+        token = (token or "").strip().lower().replace("-", " ")
+        if not token:
+            return None
+        if token.isdigit():
+            return int(token)
+        parts = token.split()
+        if len(parts) <= 2 and all(part in cls._NUMBER_WORDS for part in parts):
+            return sum(cls._NUMBER_WORDS[part] for part in parts)
+        return None
+
+    @classmethod
+    def _find_meridiem(cls, phrase: str) -> str | None:
+        """Find am/pm, including 'in the morning' style hints."""
+        lowered = (phrase or "").lower()
+        match = cls._MERIDIEM_RE.search(lowered)
+        if match:
+            return match.group(1)
+        if "morning" in lowered:
+            return "a"
+        if any(word in lowered for word in ("afternoon", "evening", "night")):
+            return "p"
+        return None
+
     @staticmethod
-    def _parse_absolute_time(text: str, now: datetime | None = None) -> datetime | None:
-        """Parse "at 1:30", "at 1.30pm", "at 130" into the next matching time.
+    def _apply_meridiem(hour: int, meridiem: str | None) -> int:
+        if meridiem == "p" and hour < 12:
+            return hour + 12
+        if meridiem == "a" and hour == 12:
+            return 0
+        return hour
 
-        Dictated times often arrive as "1.30" (Whisper) or "130" (no separator),
-        so all three forms are accepted. Without am/pm the next occurrence wins.
+    @classmethod
+    def _parse_clock(cls, phrase: str) -> tuple[int, int, int] | None:
+        """Parse the text after 'at' into (hour24, minute, characters used).
+
+        Understands '1:30', '1.30pm', '130', 'seven', 'seven thirty',
+        'quarter past seven', 'quarter to seven' and 'half past seven'.
+        Minute may be negative for 'quarter to', so the caller can subtract.
         """
-        now = now or datetime.now()
-        lowered = text.lower()
+        text = (phrase or "").strip().lower()
+        if not text:
+            return None
 
-        match = re.search(r"\bat\s+(\d{3,4})\s*(am|pm)?\b", lowered)
+        match = re.match(
+            r"(quarter|half)\s+(to|past|after)\s+([a-z0-9]+)"
+            r"\s*(?P<mer>[ap]\.?\s?m\.?)?",
+            text,
+        )
+        if match:
+            kind, direction, hour_token = match.group(1), match.group(2), match.group(3)
+            hour = cls._word_number(hour_token)
+            if hour is None or not 1 <= hour <= 12:
+                return None
+            meridiem = match.group("mer") or cls._find_meridiem(text[match.end() :])
+            hour = cls._apply_meridiem(hour, (meridiem or "")[:1])
+            minutes = -15 if kind == "quarter" and direction == "to" else None
+            if minutes is None:
+                minutes = 15 if kind == "quarter" else 30
+            return hour, minutes, match.end()
+
+        match = re.match(r"(\d{3,4})(?![:\d])\s*(?P<mer>[ap]\.?\s?m\.?)?", text)
         if match:
             raw = match.group(1)
-            hour = int(raw[:-2])
-            minute = int(raw[-2:])
-            meridiem = match.group(2)
-        else:
-            match = re.search(
-                r"\bat\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\b", lowered
-            )
-            if not match:
+            hour, minute = int(raw[:-2]), int(raw[-2:])
+            meridiem = match.group("mer") or cls._find_meridiem(text[match.end() :])
+            hour = cls._apply_meridiem(hour, (meridiem or "")[:1])
+            if hour > 23 or minute > 59:
                 return None
+            return hour, minute, match.end()
+
+        match = re.match(
+            r"(\d{1,2})(?:[:.](\d{2}))?\s*(?P<mer>[ap]\.?\s?m\.?)?", text
+        )
+        if match:
             hour = int(match.group(1))
             minute = int(match.group(2) or 0)
-            meridiem = match.group(3)
+            meridiem = match.group("mer") or cls._find_meridiem(text[match.end() :])
+            hour = cls._apply_meridiem(hour, (meridiem or "")[:1])
+            if hour > 23 or minute > 59:
+                return None
+            return hour, minute, match.end()
 
-        if minute > 59:
+        match = re.match(r"([a-z]+)(?:\s+([a-z]+))?", text)
+        if not match:
             return None
 
-        if meridiem:
-            if meridiem.startswith("p") and hour < 12:
-                hour += 12
-            elif meridiem.startswith("a") and hour == 12:
-                hour = 0
-        if hour > 23:
+        first = match.group(1)
+        second = match.group(2)
+        meridiem = None
+        if second in {"am", "pm"}:
+            meridiem, second = second, None
+        consumed = match.end()
+
+        if first in {"noon", "midnight"}:
+            hour = 12 if first == "noon" else 0
+            minute = 0
+            meridiem = meridiem or ("p" if first == "noon" else None)
+        else:
+            hour = cls._word_number(first)
+            if hour is None:
+                return None
+            minute = 0
+            if second:
+                parsed_minute = cls._word_number(second)
+                if parsed_minute is None:
+                    # Not a minute ("seven o'clock") — leave it untouched.
+                    consumed = match.start(2)
+                else:
+                    minute = parsed_minute
+
+        meridiem = meridiem or cls._find_meridiem(text[consumed:])
+        hour = cls._apply_meridiem(hour, (meridiem or "")[:1])
+        if hour > 23 or minute > 59:
+            return None
+        return hour, minute, consumed
+
+    @classmethod
+    def _clock_span(cls, text: str) -> tuple[int, int] | None:
+        """Location of the recognised clock phrase, so it can be stripped."""
+        lowered = text.lower()
+        for match in re.finditer(r"\bat\b", lowered):
+            remainder = lowered[match.end() :]
+            stripped = remainder.lstrip()
+            parsed = cls._parse_clock(stripped)
+            if parsed is None:
+                continue
+            offset = len(remainder) - len(stripped)
+            return match.start(), match.end() + offset + parsed[2]
+        return None
+
+    @classmethod
+    def _parse_absolute_time(
+        cls, text: str, now: datetime | None = None
+    ) -> datetime | None:
+        """Parse 'at 1:30', 'at 1.30pm', 'at 130', 'at quarter to seven'.
+
+        Dictated times arrive in many shapes, so digits, word numbers and
+        clock idioms are all accepted. Without am/pm the next occurrence wins.
+        """
+        now = now or datetime.now()
+        lowered = (text or "").lower()
+
+        match = re.search(r"\bat\b", lowered)
+        if not match:
+            return None
+        parsed = cls._parse_clock(lowered[match.end() :])
+        if parsed is None:
             return None
 
-        candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if candidate <= now:
+        hour, minute = parsed[0], parsed[1]
+        day_offset = 1 if "tomorrow" in lowered else 0
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        candidate = midnight + timedelta(
+            days=day_offset, hours=hour, minutes=minute
+        )
+        if day_offset == 0 and candidate <= now:
             candidate += timedelta(days=1)
         return candidate
+
+    @classmethod
+    def _duration_amount(cls, raw: str | None) -> float | None:
+        if not raw:
+            return 1
+        token = raw.strip().lower().replace("-", " ")
+        if token in {"a", "an"}:
+            return 1
+        if token in {"half", "half a", "half an"}:
+            return 0.5
+        number = cls._word_number(token)
+        return float(number) if number is not None else None
 
     async def _create_reminder(self, original_text: str, text: str) -> str:
         """Parse time expression and create a new reminder."""
@@ -481,32 +651,62 @@ class ReminderSkill(BaseSkill):
             if absolute is not None:
                 cron_expr = f"{absolute.minute} {absolute.hour} * * *"
 
-        # --- Duration (in X minutes / hours / seconds) ---
-        duration = 0
-        for pattern, multiplier in [
-            (r"(\d+)\s*(?:min|minute)", 60),
-            (r"(\d+)\s*(?:sec|second)", 1),
-            (r"(\d+)\s*(?:hour|hr)", 3600),
-        ]:
-            m = re.search(pattern, text)
-            if m:
-                duration += int(m.group(1)) * multiplier
+        # --- Duration (in 5 minutes / in twenty minutes / in half an hour) ---
+        duration = 0.0
+        duration_spans: list[tuple[int, int]] = []
+        for match in self._DURATION_RE.finditer(original_text):
+            amount = self._duration_amount(match.group("amount"))
+            if not amount:
+                continue
+            unit = match.group("unit").lower()
+            multiplier = (
+                3600 if unit.startswith("h") else 60 if unit.startswith("m") else 1
+            )
+            duration += amount * multiplier
+            duration_spans.append((match.start(), match.end()))
+
+        if duration == 0:
+            match = re.search(
+                r"(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b",
+                original_text,
+                re.IGNORECASE,
+            )
+            if match:
+                unit = match.group(2).lower()
+                multiplier = (
+                    3600 if unit.startswith("h") else 60 if unit.startswith("m") else 1
+                )
+                duration = int(match.group(1)) * multiplier
+                duration_spans.append((match.start(), match.end()))
 
         # --- Extract message ---
+        # Strip the time phrases first; otherwise "remind me to stretch at
+        # quarter to seven" keeps the clock words inside the reminder text.
+        message_source = original_text
+        spans = list(duration_spans)
+        clock_span = self._clock_span(original_text)
+        if clock_span:
+            spans.append(clock_span)
+        for start, end in sorted(spans, reverse=True):
+            message_source = message_source[:start] + " " + message_source[end:]
+
         message = "Time's up!"
         m_msg = re.search(
             r"(?:to|that|for)\s+(.+?)(?:\s+in\s+\d|\s+at\s+\d|$)",
-            original_text,
+            message_source,
             flags=re.IGNORECASE,
         )
         if m_msg:
             message = m_msg.group(1).strip().rstrip(".")
-        elif re.search(r"(?:about|for)\s+(.+)$", original_text, flags=re.IGNORECASE):
+        elif re.search(r"(?:about|for)\s+(.+)$", message_source, flags=re.IGNORECASE):
             message = (
-                re.search(r"(?:about|for)\s+(.+)$", original_text, flags=re.IGNORECASE)
+                re.search(r"(?:about|for)\s+(.+)$", message_source, flags=re.IGNORECASE)
                 .group(1)
                 .strip()
             )
+        message = re.sub(
+            r"\s+(?:tomorrow|today|tonight)$", "", message, flags=re.IGNORECASE
+        ).strip()
         message = self._strip_calendar_markers(message)
 
         cid = str(uuid.uuid4())
@@ -560,8 +760,8 @@ class ReminderSkill(BaseSkill):
                     cid, trigger_time, lambda: self._trigger_alert(message, cid)
                 )
             time_str = trigger_time.strftime("%I:%M %p")
-            mins = duration // 60
-            secs = duration % 60
+            mins = int(duration) // 60
+            secs = int(duration) % 60
             human = (
                 f"{mins} minute{'s' if mins != 1 else ''}"
                 if mins
@@ -608,7 +808,10 @@ class ReminderSkill(BaseSkill):
                     if ok
                     else f" Calendar sync skipped ({sync_msg})."
                 )
-            time_str = absolute_time.strftime("%I:%M %p")
+            if absolute_time.date() == datetime.now().date():
+                time_str = absolute_time.strftime("%I:%M %p")
+            else:
+                time_str = absolute_time.strftime("%I:%M %p on %a %b %d")
             return f"Reminder set! I'll remind you to {message} at {time_str}.{calendar_note}"
 
         return (
