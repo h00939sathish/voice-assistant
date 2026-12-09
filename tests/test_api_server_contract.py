@@ -126,3 +126,24 @@ async def test_desktop_screenshot_reports_capture_failure(monkeypatch):
         await api_server.desktop_screenshot()
 
     assert exc.value.status_code == 503
+
+
+def test_desktop_agent_list_windows_uses_get_all_windows(monkeypatch):
+    from assistant.desktop_agent import core
+
+    fake_win = SimpleNamespace(
+        title="Editor",
+        visible=True,
+        _hWnd=101,
+        processID=None,
+        isMinimized=False,
+    )
+    fake_gw = SimpleNamespace(getAllWindows=lambda: [fake_win])
+    monkeypatch.setattr(core, "gw", fake_gw, raising=False)
+    agent = core.DesktopAgent(log_actions=False)
+    monkeypatch.setattr(agent._user32, "GetWindowThreadProcessId", lambda *a: 0)
+
+    windows = agent.list_windows()
+    assert len(windows) == 1
+    assert windows[0]["title"] == "Editor"
+    assert windows[0]["hwnd"] == 101

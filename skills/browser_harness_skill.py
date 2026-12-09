@@ -33,6 +33,8 @@ class BrowserHarnessSkill(BaseSkill):
         super().__init__()
 
     async def _run(self, code: str, timeout: int = 30) -> tuple[int, str, str]:
+        if not Path(HARNESS_PATH).is_dir():
+            return -1, "", f"browser-harness not installed at {HARNESS_PATH}"
         proc = await asyncio.create_subprocess_exec(
             "uv",
             "run",
@@ -87,3 +89,8 @@ class BrowserHarnessSkill(BaseSkill):
         if tool_name == "browser_harness_exec":
             return await self.handle(args.get("code", ""))
         return "Unknown tool"
+
+    async def handle_tool_call(self, args: dict, context: dict = None) -> str:
+        """Dispatch structured tool calls from SkillRouter / ToolRunner."""
+        code = str((args or {}).get("code") or (args or {}).get("command") or "")
+        return await self.execute_tool("browser_harness_exec", {"code": code})

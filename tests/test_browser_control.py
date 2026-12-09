@@ -119,3 +119,13 @@ async def test_resolve_youtube_video_passes_end_of_options_to_ytdlp():
     assert captured and "--" in captured[0]
     sep_idx = captured[0].index("--")
     assert captured[0][sep_idx + 1] == "--exec touch pwned"
+
+
+@pytest.mark.asyncio
+async def test_browser_harness_handle_tool_call_reports_missing_dir(tmp_path, monkeypatch):
+    from skills import browser_harness_skill
+
+    monkeypatch.setattr(browser_harness_skill, "HARNESS_PATH", str(tmp_path / "missing"))
+    skill = browser_harness_skill.BrowserHarnessSkill()
+    out = await skill.handle_tool_call({"code": "print('ok')"})
+    assert out.startswith("Error: browser-harness not installed")

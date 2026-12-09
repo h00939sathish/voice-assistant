@@ -670,11 +670,17 @@ class ComputerUseSkill(BaseSkill):
                         found.append(hwnd)
             return True
 
-        WndEnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_int, ctypes.c_int)  # noqa: N806 -- Win32 callback type convention
-        self._user32.EnumWindows(WndEnumProc(enum_handler), 0)
+        import ctypes.wintypes
+
+        wnd_enum_proc = ctypes.WINFUNCTYPE(
+            ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM
+        )
+        self._user32.EnumWindows(wnd_enum_proc(enum_handler), 0)
         return found[0] if found else None
 
     def _list_visible_titles_win32(self) -> list[str]:
+        import ctypes.wintypes
+
         titles: list[str] = []
 
         def enum_handler(hwnd, _):
@@ -688,8 +694,10 @@ class ComputerUseSkill(BaseSkill):
                         titles.append(title)
             return True
 
-        WndEnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_int, ctypes.c_int)  # noqa: N806 -- Win32 callback type convention
-        self._user32.EnumWindows(WndEnumProc(enum_handler), 0)
+        wnd_enum_proc = ctypes.WINFUNCTYPE(
+            ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM
+        )
+        self._user32.EnumWindows(wnd_enum_proc(enum_handler), 0)
         return titles
 
     def _focus_window(self, hwnd: int) -> str:

@@ -503,13 +503,22 @@ class DesktopAgent:
         """
         try:
             windows = []
-            for win in gw.listWindows():
-                if win.title and win.isVisible:
+            raw_windows = gw.getAllWindows() if hasattr(gw, "getAllWindows") else gw.listWindows()
+            for win in raw_windows:
+                is_visible = getattr(win, "visible", getattr(win, "isVisible", True))
+                if win.title and is_visible:
                     try:
                         proc_name = ""
-                        if win.processID:
+                        pid = getattr(win, "processID", None)
+                        if pid is None and getattr(win, "_hWnd", None):
+                            pid_val = ctypes.c_ulong()
+                            self._user32.GetWindowThreadProcessId(
+                                ctypes.c_void_p(win._hWnd), ctypes.byref(pid_val)
+                            )
+                            pid = pid_val.value or None
+                        if pid and psutil is not None:
                             try:
-                                proc = psutil.Process(win.processID)
+                                proc = psutil.Process(pid)
                                 proc_name = proc.name()
                             except (psutil.NoSuchProcess, psutil.AccessDenied):
                                 pass

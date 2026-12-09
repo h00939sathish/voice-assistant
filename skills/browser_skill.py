@@ -128,6 +128,22 @@ async def resolve_youtube_video(query: str, timeout: float = 6.0) -> tuple[str, 
 
 
 def _pick_browser_executable() -> str | None:
+    if os.name == "nt":
+        win_candidates = (
+            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
+            / "BraveSoftware/Brave-Browser/Application/brave.exe",
+            Path(os.environ.get("LOCALAPPDATA", ""))
+            / "BraveSoftware/Brave-Browser/Application/brave.exe",
+            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
+            / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
+            / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
+            / "Microsoft/Edge/Application/msedge.exe",
+        )
+        for path in win_candidates:
+            if path.is_file():
+                return str(path)
     for name in ("brave", "google-chrome-stable", "google-chrome", "chromium", "chromium-browser"):
         exe = shutil.which(name)
         if exe:
@@ -274,7 +290,7 @@ class BrowserSkill(BaseSkill):
                     "viewport": {"width": 1280, "height": 800},
                 }
                 system_browser = _pick_browser_executable()
-                if os.name != "nt" and system_browser:
+                if system_browser:
                     launch_args["executable_path"] = system_browser
                 cls._context = await cls._playwright.chromium.launch_persistent_context(
                     str(_PROFILE_DIR), **launch_args

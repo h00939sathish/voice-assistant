@@ -102,6 +102,36 @@ class ScreenVision:
     def ocr_enabled(self) -> bool:
         return self._ocr_enabled
 
+    def _grab_screen_image(self, region: tuple[int, int, int, int] | None = None):
+        """Capture a PIL Image via pyautogui, mss, or PIL ImageGrab."""
+        if PYAUTOGUI_AVAILABLE:
+            try:
+                return pyautogui.screenshot(region=region) if region else pyautogui.screenshot()
+            except Exception as exc:
+                logger.debug(f"pyautogui.screenshot failed, trying fallback: {exc}")
+
+        try:
+            import mss
+            from PIL import Image
+
+            with mss.mss() as sct:
+                if region:
+                    x, y, w, h = region
+                    mon = {"left": x, "top": y, "width": w, "height": h}
+                else:
+                    mon = sct.monitors[1]
+                shot = sct.grab(mon)
+                return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        except Exception as exc:
+            logger.debug(f"mss screenshot fallback failed: {exc}")
+
+        if PIL_AVAILABLE:
+            if region:
+                x, y, w, h = region
+                return ImageGrab.grab(bbox=(x, y, x + w, y + h))
+            return ImageGrab.grab()
+        return None
+
     def take_screenshot(
         self,
         region: tuple[int, int, int, int] | None = None,
@@ -118,17 +148,8 @@ class ScreenVision:
             Screenshot as numpy array (BGR) or None
         """
         try:
-            if PYAUTOGUI_AVAILABLE:
-                if region:
-                    screenshot = pyautogui.screenshot(region=region)
-                else:
-                    screenshot = pyautogui.screenshot()
-            elif PIL_AVAILABLE:
-                if region:
-                    screenshot = ImageGrab.grab(bbox=region)
-                else:
-                    screenshot = ImageGrab.grab()
-            else:
+            screenshot = self._grab_screen_image(region)
+            if screenshot is None:
                 logger.error("No screenshot capability available")
                 return None
 
@@ -164,18 +185,8 @@ class ScreenVision:
         try:
             # Ensure directory exists
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-
-            if PYAUTOGUI_AVAILABLE:
-                if region:
-                    img = pyautogui.screenshot(region=region)
-                else:
-                    img = pyautogui.screenshot()
-            elif PIL_AVAILABLE:
-                if region:
-                    img = ImageGrab.grab(bbox=region)
-                else:
-                    img = ImageGrab.grab()
-            else:
+            img = self._grab_screen_image(region)
+            if img is None:
                 return False
 
             img.save(path)

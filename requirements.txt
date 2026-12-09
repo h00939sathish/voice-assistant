@@ -43,10 +43,15 @@ google-auth-oauthlib>=1.0.0
 google-api-python-client>=2.0.0
 
 # Windows automation
-pywinauto>=0.6.8
+pywinauto>=0.6.8; sys_platform == 'win32'
+pywin32>=306; sys_platform == 'win32'
+pygetwindow>=0.0.9; sys_platform == 'win32'
 pyautogui>=0.9.54
+mss>=9.0.0
+pycaw>=20240210; sys_platform == 'win32'
+uiautomation>=2.0.18; sys_platform == 'win32'
 psutil>=5.9.0
-keyboard>=0.13.5
+keyboard>=0.13.5; sys_platform == 'win32'
 
 # Text matching
 rapidfuzz>=3.0.0
@@ -59,7 +64,7 @@ playwright>=1.40.0
 python-dotenv>=1.0.0
 aiofiles>=23.0.0
 croniter>=2.0.0
-mcp>=1.0.0
+mcp>=1.0.0,<2
 
 # Memory & Embeddings (optional but recommended)
 sqlite-vec>=0.1.0  # Vector search for long-term memory
