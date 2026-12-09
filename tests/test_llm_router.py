@@ -142,6 +142,7 @@ async def test_complex_turn_falls_back_to_local_when_agy_fails(monkeypatch):
 
     monkeypatch.setattr(agy_provider, "AGY_ENABLED", True)
     monkeypatch.setattr(agy_provider, "AGY_MODE", "complex")
+    monkeypatch.setattr(agy_provider, "ACP_AVAILABLE", True)
     monkeypatch.setattr(agy_provider.shutil, "which", lambda _: "/usr/bin/agy")
     monkeypatch.setattr("assistant.llm_router.AGY_MODE", "complex")
 
@@ -154,7 +155,7 @@ async def test_complex_turn_falls_back_to_local_when_agy_fails(monkeypatch):
 
     async def fake_call(name, method, user_message, history, tools=None):
         calls.append(name)
-        return None if name == "Agy" else "local answer"
+        return "local answer" if name == "Ollama" else None
 
     router._call_provider = fake_call
 

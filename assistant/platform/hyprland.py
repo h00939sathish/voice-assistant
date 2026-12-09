@@ -219,7 +219,7 @@ class HyprlandBackend:
         clean = (url or "").strip()
         if not clean:
             return False
-        if not clean.startswith(("http://", "https://")):
+        if not clean.lower().startswith(("http://", "https://")):
             clean = "https://" + clean
         preferred = (browser or "").strip().lower()
         if preferred in {"chrome", "google chrome", "brave"}:

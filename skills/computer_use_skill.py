@@ -650,19 +650,6 @@ class ComputerUseSkill(BaseSkill):
             )
             return "Restored." if result.returncode == 0 else "Could not restore the window."
 
-        if action == "list":
-            titles = self._list_visible_titles_win32()
-            if not titles:
-                return "No open windows found."
-            lines = [f"Open windows ({len(titles)}):"]
-            for idx, title in enumerate(titles[:12], start=1):
-                lines.append(f"{idx}. {title[:60]}")
-            return "\n".join(lines)
-
-        if action in {"next", "previous"}:
-            combo = "alt+shift+tab" if action == "previous" else "alt+tab"
-            return self._send_keys(combo)
-
         if action == "show_desktop":
             return "Showing the desktop is not supported on Hyprland yet."
 

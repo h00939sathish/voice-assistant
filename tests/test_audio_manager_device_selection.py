@@ -260,3 +260,17 @@ def test_ignore_bluetooth_input_keeps_wired_mic(monkeypatch):
 
     assert manager._pipewire_source == "alsa_input.usb-1"
     assert len(fake_sd.streams) == 1
+
+
+def test_auto_switch_survives_device_query_error_on_unplug(monkeypatch):
+    manager, fake_sd = make_manager(monkeypatch, "auto")
+    manager._device_check_interval = 0
+    manager.start_stream()
+
+    def raise_portaudio_error():
+        raise RuntimeError("Error querying device -1")
+
+    monkeypatch.setattr(manager, "_current_default_input_device", raise_portaudio_error)
+
+    assert manager.get_audio_chunk(timeout=0.001) is None
+    assert manager.is_stream_active is True

@@ -251,8 +251,9 @@ class LLMRouter(ILLMProvider):
             self.set_routing_mode(True)
             return {"model": clean_model, "provider": "ollama"}
         if prov in {"groq", "gemini", "nvidia", "openrouter", "opencode", "freellmapi", "agy"}:
-            self.set_routing_mode(False)
-            return {"model": clean_model, "provider": prov}
+            raise ValueError(
+                f"Runtime model selection is only supported for ollama (got '{prov}')"
+            )
         raise ValueError(f"Unknown provider: {provider}")
 
     def _model_name_for_provider(self, provider_name: str) -> str:

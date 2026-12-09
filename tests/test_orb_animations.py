@@ -2,15 +2,9 @@
 Tests for orb animations and renderer modules.
 """
 
-import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-mock_torch = MagicMock()
-sys.modules["torch"] = mock_torch
-mock_torch.cuda = MagicMock()
-mock_torch.cuda.is_available = MagicMock(return_value=False)
 
 
 class MockQColor:

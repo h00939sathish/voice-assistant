@@ -349,7 +349,11 @@ class AudioManager(IAudioManager):
                 )
                 return
             source = self._select_pipewire_source(raw_source)
-            current_device = self._current_default_input_device()
+            try:
+                current_device = self._current_default_input_device()
+            except Exception as exc:
+                logger.debug("Could not query default input device: %s", exc)
+                return
             source_changed = (
                 source is not None and source != self._active_pipewire_source
             )
@@ -395,6 +399,9 @@ class AudioManager(IAudioManager):
             self._pending_candidate = None
             self._pending_hits = 0
             self._last_defer_notice = None
+
+            if self._switch_hold_count > 0:
+                return
 
             logger.info(
                 f"🎙️ Active mic changed: {self._active_pipewire_source or 'default'} "

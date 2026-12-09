@@ -109,6 +109,7 @@ async def resolve_youtube_video(query: str, timeout: float = 6.0) -> tuple[str, 
             "title",
             "--print",
             "url",
+            "--",
             clean,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -177,7 +178,10 @@ class BrowserSkill(BaseSkill):
             )
         )
         if youtube_play_intent:
-            # Extract song/video query cleanly
+            # Extract song/video query cleanly (case-insensitive, word-bounded
+            # so words like "display" or "replay" are not mangled).
+            import re
+
             cleaned = text
             for pat in (
                 "open chrome and search for youtube in it",
@@ -196,7 +200,7 @@ class BrowserSkill(BaseSkill):
                 "song",
                 "in it",
             ):
-                cleaned = cleaned.replace(pat, " ").replace(pat.title(), " ")
+                cleaned = re.sub(rf"\b{re.escape(pat)}\b", " ", cleaned, flags=re.IGNORECASE)
             query = " ".join(cleaned.split()).strip(" ,.")
             if query:
                 return {"tool_name": "browser_play_youtube", "query": query}
@@ -213,7 +217,8 @@ class BrowserSkill(BaseSkill):
             return {"tool_name": "browser_search", "query": query}
 
         if lower in {"open chrome", "open brave", "open browser", "launch chrome", "launch brave"}:
-            return {"tool_name": "browser_open"}
+            browser_name = "chrome" if "chrome" in lower else "brave"
+            return {"tool_name": "browser_open", "browser": browser_name}
 
         if lower.startswith("open "):
             target = text[len("open ") :].strip()
@@ -301,8 +306,9 @@ class BrowserSkill(BaseSkill):
             try:
                 from assistant.platform import get_backend
 
-                if await asyncio.to_thread(get_backend().open_app, "brave"):
-                    return "Opened Brave."
+                requested_browser = str(args.get("browser") or "brave").strip().lower()
+                if await asyncio.to_thread(get_backend().open_app, requested_browser):
+                    return f"Opened {requested_browser.capitalize()}."
             except Exception as exc:
                 logger.debug("Desktop browser open fallback to Playwright: %s", exc)
 
@@ -333,7 +339,7 @@ class BrowserSkill(BaseSkill):
                 url = str(args.get("url", "")).strip()
                 if not url:
                     return "Browser Error: Missing URL."
-                if not url.startswith(("http://", "https://")):
+                if not url.lower().startswith(("http://", "https://")):
                     url = "https://" + url
                 await self._page.goto(url, wait_until="domcontentloaded", timeout=15000)
                 title = (await self._page.title())[:60]

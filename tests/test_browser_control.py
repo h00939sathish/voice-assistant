@@ -1,4 +1,3 @@
-import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -83,3 +82,40 @@ async def test_skill_router_routes_compound_browser_youtube_directly():
     )
     assert result == "Playing 'Blinding Lights' in Brave."
     router._execute_skill.assert_awaited_once()
+
+
+def test_browser_skill_youtube_normalization_preserves_word_substrings():
+    from skills.browser_skill import BrowserSkill
+
+    res = BrowserSkill._normalize_command("PLAY Coldplay Display ON YOUTUBE")
+    assert res["tool_name"] == "browser_play_youtube"
+    assert res["query"] == "Coldplay Display"
+
+
+@pytest.mark.asyncio
+async def test_resolve_youtube_video_passes_end_of_options_to_ytdlp():
+    from skills import browser_skill
+
+    captured: list[tuple[str, ...]] = []
+
+    class FakeProc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"Title\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n", b""
+
+    async def fake_exec(*args, **kwargs):
+        captured.append(args)
+        return FakeProc()
+
+    with (
+        patch.object(browser_skill, "_resolve_youtube_html", new=AsyncMock(return_value=None)),
+        patch.object(browser_skill.shutil, "which", return_value="/usr/bin/yt-dlp"),
+        patch.object(browser_skill.asyncio, "create_subprocess_exec", side_effect=fake_exec),
+    ):
+        res = await browser_skill.resolve_youtube_video("--exec touch pwned")
+
+    assert res == ("Title", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert captured and "--" in captured[0]
+    sep_idx = captured[0].index("--")
+    assert captured[0][sep_idx + 1] == "--exec touch pwned"
