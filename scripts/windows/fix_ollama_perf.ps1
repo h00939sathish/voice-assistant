@@ -95,9 +95,17 @@ function Set-EnvValue {
 
 # ---------------------------------------------------------------- locations
 
-$RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not (Test-Path (Join-Path $RepoRoot ".env"))) {
-    throw "Could not find .env above $PSScriptRoot. Run the script from the repository."
+$RepoRoot = $PSScriptRoot
+while ($RepoRoot -and -not (Test-Path (Join-Path $RepoRoot ".env"))) {
+    $parent = Split-Path -Parent $RepoRoot
+    if (-not $parent -or $parent -eq $RepoRoot) {
+        $RepoRoot = ""
+        break
+    }
+    $RepoRoot = $parent
+}
+if (-not $RepoRoot -or -not (Test-Path (Join-Path $RepoRoot ".env"))) {
+    throw "Could not find .env above $PSScriptRoot. Run the script from inside the repository."
 }
 
 $EnvPath = Join-Path $RepoRoot ".env"

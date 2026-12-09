@@ -54,9 +54,10 @@ the 3050 as an integrated GPU (`compute=0.0`) and drops it.
 ```powershell
 cd D:\projects\JARVIS\voice-assistant
 git fetch origin feat/glados-personality
+New-Item -ItemType Directory -Force scripts\windows | Out-Null
 git show origin/feat/glados-personality:scripts/windows/fix_ollama_perf.ps1 |
-    Set-Content -Encoding utf8 fix_ollama_perf.ps1
-powershell -ExecutionPolicy Bypass -File .\fix_ollama_perf.ps1
+    Set-Content -Encoding utf8 scripts\windows\fix_ollama_perf.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\fix_ollama_perf.ps1
 ```
 
 The script rebuilds the model as `<name>-fast` with `num_ctx 4096`, points
