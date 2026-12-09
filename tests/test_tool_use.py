@@ -205,6 +205,23 @@ async def test_ollama_multi_tool_batch_uses_task_executor():
     router._nvidia_client = None
     router._openrouter_client = None
     router._lmstudio_available = False
+    # Hermetic tool list: in a full-suite run the shared registry has dozens of
+    # skills and the semantic prefilter can legitimately drop mock_weather.
+    router._get_all_tools_async = AsyncMock(
+        return_value=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "mock_weather",
+                    "description": "Weather for a city",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"city": {"type": "string"}},
+                    },
+                },
+            }
+        ]
+    )
 
     tool_call_msg = {
         "role": "assistant",

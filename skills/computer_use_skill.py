@@ -68,17 +68,50 @@ except ImportError:
         "maximize",
         "restore window",
         "close window",
+        "list windows",
+        "open windows",
+        "which windows",
+        "what windows",
+        "show windows",
+        "how many windows",
+        "windows are open",
+        "windows open",
+        "switch window",
+        "switch between windows",
+        "next window",
+        "previous window",
+        "switch tab",
+        "next tab",
+        "previous tab",
+        "close tab",
+        "close current tab",
+        "close my current tab",
+        "brave tab",
+        "chrome tab",
+        "brave window",
+        "chrome window",
         "switch to",
         "focus on",
         "lock computer",
+        "shut down",
         "shutdown",
-        "restart",
-        "sleep",
+        "restart computer",
+        "restart system",
+        "reboot",
+        "sleep computer",
+        "sleep my computer",
+        "sleep system",
+        "sleep my system",
+        "put computer to sleep",
+        "put laptop to sleep",
+        "suspend computer",
+        "suspend system",
         "mute",
         "volume",
         "gaming mode",
-        "screen",
+        "on my screen",
         "what's on my screen",
+        "describe screen",
         "click on",
         "find on screen",
     ],
@@ -169,7 +202,7 @@ class ComputerUseSkill(BaseSkill):
                             },
                             "action": {
                                 "type": "string",
-                                "description": "For control_window: minimize/maximize/restore/close/switch_to. For system_action: lock/sleep/shutdown/restart/mute/gaming_mode/volume",
+                                "description": "For control_window: list/switch_to/next/previous/minimize/maximize/restore/close. For system_action: lock/sleep/shutdown/restart/mute/gaming_mode/volume",
                             },
                             "target": {
                                 "type": "string",
@@ -282,18 +315,21 @@ class ComputerUseSkill(BaseSkill):
         r"(?:open|launch|start|run)\s+(?:the\s+)?(?:app\s+)?(.+)", re.I
     )
     _WINDOW_ACTIONS = {
+        "list": r"\b(?:list|show|what|which|how\s+many)\b.*\bwindows?\b|\bopen\s+windows?\b|\bwindows?\s+(?:are\s+)?open\b",
+        "next": r"\b(?:next|other)\s+window\b|\bswitch\s+(?:between\s+)?windows?\b",
+        "previous": r"\b(?:prev(?:ious)?|last)\s+window\b",
         "minimize": r"\bminimize\b",
         "maximize": r"\bmaximize\b",
         "restore": r"\brestore\b",
         "close": r"(?:close|kill)\s+(?:this\s+|the\s+|current\s+)?window",
-        "switch_to": r"(?:switch\s+to|focus\s+(?:on\s+)?|go\s+to)\s+(.+)",
+        "switch_to": r"(?:switch\s+to|focus(?:\s+on)?|go\s+to)\s+(?:my\s+|the\s+)?([^.?!]+?)(?:\s+(?:window|tab))?\s*(?:[.?!]|$)",
         "show_desktop": r"(?:show\s+desktop|hide\s+all\s+windows)",
     }
     _SYSTEM_ACTIONS = {
-        "lock": r"\block\b",
-        "sleep": r"\bsleep\b",
+        "lock": r"\block\s+(?:the\s+|my\s+)?(?:computer|laptop|pc|screen|system|session)\b|\block\b\s*$",
+        "sleep": r"\b(?:put\s+(?:the\s+|my\s+)?(?:computer|laptop|pc|system)\s+to\s+sleep|sleep\s+(?:the\s+|my\s+)?(?:computer|laptop|pc|system)|suspend\s+(?:the\s+|my\s+)?(?:computer|laptop|pc|system))\b",
         "shutdown": r"\bshut\s*down\b",
-        "restart": r"\bre(start|boot)\b",
+        "restart": r"\brestart\s+(?:the\s+|my\s+)?(?:computer|laptop|pc|system)\b|\breboot\b",
         "mute": r"\bmute\b",
         "gaming_mode": r"\bgaming\s*mode\b",
         "volume": r"\bvolume\b",
@@ -314,9 +350,39 @@ class ComputerUseSkill(BaseSkill):
         if not t:
             return None
 
+        # Window list queries must win before screen OCR ("what windows are open")
+        if re.search(self._WINDOW_ACTIONS["list"], t, re.I):
+            return {"type": "window", "action": "list"}
+
         # Screen vision
         if self._SCREEN_PATTERNS.search(t):
             return {"type": "screen", "query": t}
+
+        # Browser + YouTube intents (must run before generic `open <app>` launch match)
+        yt_play_match = re.search(
+            r"(?:play|search)\s+(.+?)\s+(?:on|in)\s+youtube\b", t, re.I
+        ) or re.search(
+            r"\byoutube\b.*?\b(?:search(?:\s+for)?|play)\s+(.+?)(?:\s+(?:song|video|and\s+play))+$",
+            t,
+            re.I,
+        ) or re.search(
+            r"\byoutube\b.*?\b(?:search(?:\s+for)?|play)\s+(.+)$", t, re.I
+        )
+        if yt_play_match and re.search(r"\b(?:play|song|music|video|youtube)\b", t, re.I):
+            q = re.sub(r"\b(?:song|and\s+play|in\s+it)\b", " ", yt_play_match.group(1), flags=re.I)
+            q = " ".join(q.split()).strip(" ,.")
+            if q:
+                return {"type": "app_command", "app": "chrome", "action": "play_youtube", "query": q}
+
+        browser_search_match = re.search(
+            r"(?:open\s+(?:chrome|brave|browser)\s+and\s+)?search\s+(?:for\s+)?(.+?)(?:\s+(?:on|in)\s+(?:chrome|brave|browser|google))?$",
+            t,
+            re.I,
+        )
+        if browser_search_match and re.search(r"\b(?:chrome|brave|browser|google)\b", t, re.I):
+            q = browser_search_match.group(1).strip(" .")
+            if q and not q.lower().startswith("youtube"):
+                return {"type": "app_command", "app": "chrome", "action": "search", "query": q}
 
         # Launch app
         m = self._LAUNCH_PATTERNS.match(t)
@@ -325,15 +391,29 @@ class ComputerUseSkill(BaseSkill):
             if app:
                 return {"type": "launch", "app": app}
 
+        # Tab shortcuts (check before generic `switch_to` window matching)
+        if re.search(
+            r"\b(?:next\s+tab|switch\s+(?:to\s+(?:the\s+)?)?(?:next\s+)?tabs?)\b",
+            t,
+            re.I,
+        ):
+            return {"type": "keyboard", "keys": "ctrl+tab"}
+        if re.search(r"\b(?:prev(?:ious)?|last)\s+tab\b", t, re.I):
+            return {"type": "keyboard", "keys": "ctrl+shift+tab"}
+        if re.search(r"\bclose\s+(?:this\s+|the\s+|my\s+)?(?:current\s+)?tab\b", t, re.I):
+            return {"type": "keyboard", "keys": "ctrl+w"}
+
         # Control window
         for action, pattern in self._WINDOW_ACTIONS.items():
             if action == "switch_to":
                 sm = re.search(pattern, t, re.I)
                 if sm and sm.group(1):
-                    return {"type": "window", "action": action, "target": sm.group(1).strip()}
-            elif action == "show_desktop":
+                    target = sm.group(1).strip(" .?!,")
+                    if target:
+                        return {"type": "window", "action": action, "target": target}
+            elif action in {"list", "next", "previous", "show_desktop"}:
                 if re.search(pattern, t, re.I):
-                    return {"type": "window", "action": "show_desktop"}
+                    return {"type": "window", "action": action}
             else:
                 if re.search(pattern, t, re.I):
                     return {"type": "window", "action": action}
@@ -358,6 +438,12 @@ class ComputerUseSkill(BaseSkill):
                 return {"type": "system", "action": action}
 
         # App commands (spotify play/pause/next etc.)
+        if re.search(r"\bplay\b", t, re.I) and re.search(r"\byoutube\b", t, re.I):
+            qm = re.search(r"play\s+(.+?)(?:\s+on\s+youtube|\s+in\s+youtube)?$", t, re.I)
+            q = re.sub(r"\b(?:song|music)\b", " ", qm.group(1), flags=re.I) if qm else ""
+            q = " ".join(q.split()).strip()
+            if q:
+                return {"type": "app_command", "app": "chrome", "action": "play_youtube", "query": q}
         if re.search(r"\bplay\b", t, re.I) and re.search(r"\b(?:music|song|track)\b", t, re.I):
             qm = re.search(r"play\s+(.+?)(?:\s+on\s+spotify)?$", t, re.I)
             return {"type": "app_command", "app": "spotify", "action": "play", "query": qm.group(1).strip() if qm else ""}
@@ -432,6 +518,19 @@ class ComputerUseSkill(BaseSkill):
         if not IS_WINDOWS:
             return await self._control_window_linux(action, target)
 
+        if action == "list":
+            titles = self._list_visible_titles_win32()
+            if not titles:
+                return "No open windows found."
+            lines = [f"Open windows ({len(titles)}):"]
+            for idx, title in enumerate(titles[:12], start=1):
+                lines.append(f"{idx}. {title[:60]}")
+            return "\n".join(lines)
+
+        if action in {"next", "previous"}:
+            combo = "alt+shift+tab" if action == "previous" else "alt+tab"
+            return self._send_keys(combo)
+
         if action == "show_desktop":
             self._user32.keybd_event(0x5B, 0, 0, 0)
             self._user32.keybd_event(0x44, 0, 0, 0)
@@ -466,6 +565,33 @@ class ComputerUseSkill(BaseSkill):
 
     async def _control_window_linux(self, action: str, target: str | None) -> str:
         backend = self._backend()
+
+        if action == "list":
+            windows = await asyncio.to_thread(backend.list_windows)
+            if not windows:
+                return "No open windows found."
+            lines = [f"Open windows ({len(windows)}):"]
+            for idx, win in enumerate(windows[:12], start=1):
+                app = (win.app or "window").strip()
+                title = (win.title or "").strip()
+                ws = f" [ws {win.workspace}]" if win.workspace is not None else ""
+                if title and title.lower() != app.lower():
+                    lines.append(f"{idx}. {app} — {title[:60]}{ws}")
+                else:
+                    lines.append(f"{idx}. {app}{ws}")
+            return "\n".join(lines)
+
+        if action in {"next", "previous"}:
+            win = await asyncio.to_thread(
+                backend.cycle_window, reverse=(action == "previous")
+            )
+            if win is None:
+                return "No open windows to switch to."
+            label = win.app or win.title or "window"
+            if win.title and win.app and win.title.lower() != win.app.lower():
+                label = f"{win.app} ({win.title[:40]})"
+            self._update_state(focused_window=win.title or win.app)
+            return f"Switched to {label}."
 
         if action == "switch_to" and target:
             focused = await asyncio.to_thread(backend.focus_window, target)
@@ -524,6 +650,19 @@ class ComputerUseSkill(BaseSkill):
             )
             return "Restored." if result.returncode == 0 else "Could not restore the window."
 
+        if action == "list":
+            titles = self._list_visible_titles_win32()
+            if not titles:
+                return "No open windows found."
+            lines = [f"Open windows ({len(titles)}):"]
+            for idx, title in enumerate(titles[:12], start=1):
+                lines.append(f"{idx}. {title[:60]}")
+            return "\n".join(lines)
+
+        if action in {"next", "previous"}:
+            combo = "alt+shift+tab" if action == "previous" else "alt+tab"
+            return self._send_keys(combo)
+
         if action == "show_desktop":
             return "Showing the desktop is not supported on Hyprland yet."
 
@@ -547,6 +686,24 @@ class ComputerUseSkill(BaseSkill):
         WndEnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_int, ctypes.c_int)  # noqa: N806 -- Win32 callback type convention
         self._user32.EnumWindows(WndEnumProc(enum_handler), 0)
         return found[0] if found else None
+
+    def _list_visible_titles_win32(self) -> list[str]:
+        titles: list[str] = []
+
+        def enum_handler(hwnd, _):
+            if self._user32.IsWindowVisible(hwnd):
+                length = self._user32.GetWindowTextLengthW(hwnd)
+                if length > 0:
+                    buff = ctypes.create_unicode_buffer(length + 1)
+                    self._user32.GetWindowTextW(hwnd, buff, length + 1)
+                    title = buff.value.strip()
+                    if title:
+                        titles.append(title)
+            return True
+
+        WndEnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_int, ctypes.c_int)  # noqa: N806 -- Win32 callback type convention
+        self._user32.EnumWindows(WndEnumProc(enum_handler), 0)
+        return titles
 
     def _focus_window(self, hwnd: int) -> str:
         title_buf = ctypes.create_unicode_buffer(256)
@@ -759,13 +916,50 @@ class ComputerUseSkill(BaseSkill):
 
     async def _browser_command(self, browser: str, action: str, query: str = "") -> str:
         if not IS_WINDOWS:
+            from urllib.parse import quote_plus
+
+            from skills.browser_skill import (
+                BrowserSkill,
+                cdp_available,
+                resolve_youtube_video,
+            )
+
             backend = self._backend()
+            if action == "play_youtube" and query:
+                if cdp_available():
+                    return await BrowserSkill().handle_tool_call(
+                        {"tool_name": "browser_play_youtube", "query": query}
+                    )
+                resolved = await resolve_youtube_video(query)
+                title, url = (
+                    resolved
+                    if resolved
+                    else (query, f"https://www.youtube.com/results?search_query={quote_plus(query)}")
+                )
+                opened = await asyncio.to_thread(backend.open_url, url, browser)
+                return f"Playing '{title}' in Brave." if opened else f"Could not open {browser}."
+            if action == "search" and query:
+                if cdp_available():
+                    return await BrowserSkill().handle_tool_call(
+                        {"tool_name": "browser_search", "query": query}
+                    )
+                url = f"https://www.google.com/search?q={quote_plus(query)}"
+                opened = await asyncio.to_thread(backend.open_url, url, browser)
+                return f"Searching for '{query}' in Brave." if opened else f"Could not open {browser}."
+            if action == "go_to" and query:
+                if cdp_available():
+                    return await BrowserSkill().handle_tool_call(
+                        {"tool_name": "browser_navigate", "url": query}
+                    )
+                opened = await asyncio.to_thread(backend.open_url, query, browser)
+                return f"Opening {query} in Brave." if opened else f"Could not open {browser}."
             if action == "new_tab":
+                if await asyncio.to_thread(backend.focus_window, "brave"):
+                    await asyncio.to_thread(backend.press_keys, "ctrl+t")
+                    return "Opened a new tab in Brave."
                 opened = await asyncio.to_thread(backend.open_app, browser)
                 return f"Opened {browser}." if opened else f"Could not open {browser}."
-            if action == "search" and query:
-                return f"Open {browser} and search for '{query}' - browser keystrokes are not wired up yet."
-            return f"Browser action '{action}' is not wired up on Linux yet."
+            return f"Unsupported browser action '{action}'."
         controller = self._get_controller()
         if not controller:
             return "Controller unavailable."

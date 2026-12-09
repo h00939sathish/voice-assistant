@@ -501,3 +501,87 @@ class TestOrbRenderer:
         new_color = MockQColor(50, 50, 50, 255)
         orb_renderer.base_color = new_color
         assert orb_renderer.base_color == new_color
+
+
+class TestOrbRedesignLayoutAndLabels:
+    """Tests for state badge labels and screen-clamped panel geometry."""
+
+    def test_state_labels_defined_for_all_visible_states(self):
+        from assistant.orb_animations import STATE_LABELS, OrbState
+
+        for state in OrbState:
+            assert state in STATE_LABELS
+            if state != OrbState.HIDDEN:
+                assert len(STATE_LABELS[state]) > 0
+
+    def test_orbit_angle_advances_fastest_on_processing(self):
+        from assistant.orb_animations import OrbAnimations, OrbState
+
+        proc_anim = OrbAnimations()
+        idle_anim = OrbAnimations()
+        proc_anim.update(OrbState.PROCESSING, 0.05, 0.0, False)
+        idle_anim.update(OrbState.IDLE, 0.05, 0.0, False)
+        assert proc_anim.orbit_angle > idle_anim.orbit_angle
+
+    def test_anchored_vertical_places_above_orb_when_bottom_half(self):
+        from assistant.orb_animations import compute_anchored_panel_geometry
+
+        x, y = compute_anchored_panel_geometry(
+            orb_x=1680,
+            orb_y=820,
+            orb_width=200,
+            orb_height=230,
+            panel_width=320,
+            panel_height=50,
+            screen_rect=(0, 0, 1920, 1080),
+            placement="vertical",
+        )
+        assert y < 820
+        assert x + 320 <= 1920 - 12
+
+    def test_anchored_vertical_places_below_orb_when_top_half(self):
+        from assistant.orb_animations import compute_anchored_panel_geometry
+
+        x, y = compute_anchored_panel_geometry(
+            orb_x=40,
+            orb_y=40,
+            orb_width=200,
+            orb_height=230,
+            panel_width=320,
+            panel_height=50,
+            screen_rect=(0, 0, 1920, 1080),
+            placement="vertical",
+        )
+        assert y >= 40 + 230
+        assert x >= 12
+
+    def test_anchored_horizontal_flips_left_or_right_and_clamps(self):
+        from assistant.orb_animations import compute_anchored_panel_geometry
+
+        # Orb at bottom-right -> history drawer opens to the left
+        lx, ly = compute_anchored_panel_geometry(
+            orb_x=1700,
+            orb_y=820,
+            orb_width=200,
+            orb_height=230,
+            panel_width=340,
+            panel_height=420,
+            screen_rect=(0, 0, 1920, 1080),
+            placement="horizontal",
+        )
+        assert lx + 340 <= 1700
+        assert 12 <= ly <= 1080 - 420 - 12
+
+        # Orb at top-left -> history drawer opens to the right
+        rx, ry = compute_anchored_panel_geometry(
+            orb_x=10,
+            orb_y=10,
+            orb_width=200,
+            orb_height=230,
+            panel_width=340,
+            panel_height=420,
+            screen_rect=(0, 0, 1920, 1080),
+            placement="horizontal",
+        )
+        assert rx >= 10 + 200
+        assert 12 <= ry <= 1080 - 420 - 12

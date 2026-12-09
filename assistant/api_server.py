@@ -416,6 +416,69 @@ class WakeWordRequest(BaseModel):
     threshold: float | None = None
 
 
+class OrbControlRequest(BaseModel):
+    action: str
+
+
+class RoutingRequest(BaseModel):
+    prefer_local: bool
+
+
+class PersonalityUpdateRequest(BaseModel):
+    snark_level: float | None = None
+    verbosity: float | None = None
+    formality: float | None = None
+    technical_depth: float | None = None
+
+
+def _get_llm_router(assistant):
+    return getattr(assistant, "llm_router", None) or getattr(assistant, "llm", None)
+
+
+def _query_memory_counts(assistant) -> dict[str, int]:
+    messages_total = 0
+    messages_today = 0
+    facts_total = 0
+    import sqlite3
+
+    mem = getattr(assistant, "memory", None)
+    db_path = getattr(mem, "db_path", None)
+    if db_path and Path(db_path).exists():
+        try:
+            with sqlite3.connect(str(db_path), timeout=2.0) as conn:
+                row = conn.execute("SELECT COUNT(*) FROM messages").fetchone()
+                if row:
+                    messages_total = int(row[0] or 0)
+                row_today = conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE date(timestamp) = date('now', 'localtime')"
+                ).fetchone()
+                if row_today:
+                    messages_today = int(row_today[0] or 0)
+        except Exception:
+            pass
+
+    ltm = getattr(assistant, "long_term_memory", None)
+    if ltm is not None and hasattr(ltm, "get_stats"):
+        try:
+            stats = ltm.get_stats() or {}
+            facts_total = int(stats.get("total_facts", stats.get("facts", 0)) or 0)
+        except Exception:
+            pass
+    if facts_total == 0 and db_path and Path(db_path).exists():
+        try:
+            with sqlite3.connect(str(db_path), timeout=2.0) as conn:
+                row_facts = conn.execute("SELECT COUNT(*) FROM facts").fetchone()
+                if row_facts:
+                    facts_total = int(row_facts[0] or 0)
+        except Exception:
+            pass
+    return {
+        "messages_total": messages_total,
+        "messages_today": messages_today,
+        "facts_total": facts_total,
+    }
+
+
 # ── Server-side VAD (energy-based, no extra deps) ────────────────────────────
 class StreamingVAD:
     """
@@ -558,12 +621,19 @@ async def health():
 @app.get("/api/status")
 async def status():
     assistant = _assistant
-    return {
+    payload = {
         "status": "running" if assistant else "starting",
         "state": _state,
         "features": ["wake_word", "stt", "tts", "llm", "memory", "desktop"],
         "assistant": "connected" if assistant else "disconnected",
     }
+    audio = getattr(assistant, "audio", None) if assistant else None
+    if audio is not None and hasattr(audio, "get_input_status"):
+        try:
+            payload["mic"] = audio.get_input_status()
+        except Exception:
+            pass
+    return payload
 
 
 @app.get("/buddy/status")
@@ -968,12 +1038,153 @@ async def set_model(model: str, provider: str = None):
     """Switch the active model."""
     try:
         assistant = _get_assistant()
-        if hasattr(assistant, "llm_router"):
-            assistant.llm_router.set_preferred_model(model, provider)
-            return {"model": model, "provider": provider, "status": "changed"}
+        router = _get_llm_router(assistant)
+        if router is not None and hasattr(router, "set_preferred_model"):
+            result = router.set_preferred_model(model, provider)
+            return {
+                "model": result.get("model", model),
+                "provider": result.get("provider", provider),
+                "status": "changed",
+            }
         raise HTTPException(status_code=500, detail="LLM router not available")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/usage")
+@app.get("/buddy/usage")
+async def usage_summary():
+    """Return Buddy runtime usage, routing, memory counts, orb, and personality."""
+    assistant = _assistant
+    if assistant is None:
+        return {
+            "status": "starting",
+            "state": _state,
+            "wake_word_enabled": False,
+            "orb_visible": False,
+            "llm": {
+                "prefer_local": True,
+                "active_model": "",
+                "requests_total": 0,
+                "requests_by_provider": {},
+                "last_provider": "",
+                "last_model": "",
+                "last_latency_ms": 0,
+                "agy": {"mode": "off", "available": False, "last_usage": {}},
+                "providers": [],
+            },
+            "memory": {"messages_total": 0, "messages_today": 0, "facts_total": 0},
+            "personality": {},
+            "timestamp": _now_iso(),
+        }
+
+    router = _get_llm_router(assistant)
+    llm_info = (
+        router.get_usage_summary()
+        if router is not None and hasattr(router, "get_usage_summary")
+        else {}
+    )
+    personality = getattr(assistant, "personality", None)
+    persona_info: dict[str, Any] = {}
+    if personality is not None:
+        try:
+            snap = personality.snapshot() or {}
+            persona_info = {
+                "snark_level": round(float(getattr(personality, "snark_level", 0.7)), 2),
+                "verbosity": round(float(getattr(personality, "verbosity", 0.35)), 2),
+                "formality": round(float(getattr(personality, "formality", 0.15)), 2),
+                "technical_depth": round(
+                    float(getattr(personality, "technical_depth", 0.5)), 2
+                ),
+                "mood_label": str((snap.get("state") or {}).get("label", "")),
+            }
+        except Exception:
+            pass
+
+    return {
+        "status": "running",
+        "state": _state,
+        "wake_word_enabled": bool(getattr(assistant, "_wake_word_enabled", False)),
+        "orb_visible": not bool(getattr(assistant, "_orb_is_hidden", True)),
+        "llm": llm_info,
+        "memory": _query_memory_counts(assistant),
+        "personality": persona_info,
+        "timestamp": _now_iso(),
+    }
+
+
+@app.post("/api/orb")
+@app.post("/buddy/orb")
+async def control_orb(req: OrbControlRequest):
+    """Show/hide the floating orb or toggle its conversation history drawer."""
+    assistant = _get_assistant()
+    orb = getattr(assistant, "orb", None)
+    if orb is None:
+        raise HTTPException(status_code=503, detail="Orb overlay not available")
+
+    action = (req.action or "").strip().lower()
+    if action == "show":
+        orb.show()
+        assistant._orb_is_hidden = False
+    elif action == "hide":
+        orb.hide()
+        assistant._orb_is_hidden = True
+    elif action == "toggle_history":
+        if getattr(assistant, "_orb_is_hidden", True):
+            orb.show()
+            assistant._orb_is_hidden = False
+        orb.toggle_history()
+    else:
+        raise HTTPException(status_code=400, detail=f"Unknown orb action: {req.action}")
+
+    return {
+        "ok": True,
+        "action": action,
+        "orb_visible": not bool(getattr(assistant, "_orb_is_hidden", True)),
+    }
+
+
+@app.post("/api/routing")
+@app.post("/buddy/routing")
+async def set_routing(req: RoutingRequest):
+    """Toggle local-first vs cloud-first LLM routing."""
+    assistant = _get_assistant()
+    router = _get_llm_router(assistant)
+    if router is None or not hasattr(router, "set_routing_mode"):
+        raise HTTPException(status_code=503, detail="LLM router not available")
+    prefer_local = router.set_routing_mode(req.prefer_local)
+    return {"ok": True, "prefer_local": prefer_local}
+
+
+@app.post("/api/personality")
+@app.post("/buddy/personality")
+async def update_personality(req: PersonalityUpdateRequest):
+    """Update Buddy's personality knobs (clamped by Constitution bounds)."""
+    assistant = _get_assistant()
+    personality = getattr(assistant, "personality", None)
+    if personality is None:
+        raise HTTPException(status_code=503, detail="Personality engine not available")
+
+    for knob in ("snark_level", "verbosity", "formality", "technical_depth"):
+        val = getattr(req, knob)
+        if val is not None:
+            setattr(personality, knob, personality.constitution.clamp(knob, float(val)))
+    if hasattr(personality, "save"):
+        personality.save(min_interval=0.0)
+
+    return {
+        "ok": True,
+        "personality": {
+            "snark_level": round(float(personality.snark_level), 2),
+            "verbosity": round(float(personality.verbosity), 2),
+            "formality": round(float(personality.formality), 2),
+            "technical_depth": round(float(personality.technical_depth), 2),
+        },
+    }
 
 
 # ── WebSocket ────────────────────────────────────────────────────────────

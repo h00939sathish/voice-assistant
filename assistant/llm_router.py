@@ -10,6 +10,7 @@ have been extracted to separate modules:
 import asyncio
 import json
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -161,6 +162,12 @@ class LLMRouter(ILLMProvider):
         "application",
         "time",
         "date",
+        "youtube",
+        "chrome",
+        "brave",
+        "browser",
+        "tab",
+        "website",
     }
 
     _CHAT_TIMEOUT = 12.0
@@ -204,6 +211,13 @@ class LLMRouter(ILLMProvider):
         self._last_batch_halt_message = ""
 
         self._status_callback: Callable[[str], None] | None = None
+        self._usage_stats: dict[str, Any] = {
+            "requests_total": 0,
+            "requests_by_provider": {},
+            "last_provider": "",
+            "last_model": "",
+            "last_latency_ms": 0,
+        }
 
         self._start_health_checks()
 
@@ -217,6 +231,71 @@ class LLMRouter(ILLMProvider):
     def get_provider_health(self) -> list[dict[str, Any]]:
         """Last provider health-check results: [{provider, ok, model}]."""
         return self._provider_registry.get_last_health_results()
+
+    def set_routing_mode(self, prefer_local: bool) -> bool:
+        """Switch between local-first and cloud-first routing."""
+        self.prefer_local = bool(prefer_local)
+        self._fallback_config.prefer_local = self.prefer_local
+        return self.prefer_local
+
+    def set_preferred_model(self, model: str, provider: str | None = None) -> dict[str, str]:
+        """Update the active model / routing preference at runtime."""
+        clean_model = (model or "").strip()
+        if not clean_model:
+            raise ValueError("Model name is required")
+        prov = (provider or "").strip().lower()
+        if prov in {"", "ollama"}:
+            ollama_prov = getattr(self._provider_registry, "ollama", None)
+            if ollama_prov is not None:
+                ollama_prov.model_name = clean_model
+            self.set_routing_mode(True)
+            return {"model": clean_model, "provider": "ollama"}
+        if prov in {"groq", "gemini", "nvidia", "openrouter", "opencode", "freellmapi", "agy"}:
+            self.set_routing_mode(False)
+            return {"model": clean_model, "provider": prov}
+        raise ValueError(f"Unknown provider: {provider}")
+
+    def _model_name_for_provider(self, provider_name: str) -> str:
+        key = provider_name.lower().replace(" ", "")
+        prov = getattr(self._provider_registry, key, None)
+        if key == "ollama" and prov is not None:
+            return str(getattr(prov, "model_name", "") or "")
+        if key == "agy":
+            return "agy-acp"
+        for row in self.get_provider_health() or []:
+            if str(row.get("provider", "")).lower().replace(" ", "") == key:
+                return str(row.get("model", "") or "")
+        return ""
+
+    def _record_usage(self, provider_name: str, latency_ms: int) -> None:
+        self._usage_stats["requests_total"] += 1
+        by_prov = self._usage_stats["requests_by_provider"]
+        by_prov[provider_name] = int(by_prov.get(provider_name, 0)) + 1
+        self._usage_stats["last_provider"] = provider_name
+        self._usage_stats["last_model"] = self._model_name_for_provider(provider_name)
+        self._usage_stats["last_latency_ms"] = max(0, int(latency_ms))
+
+    def get_usage_summary(self) -> dict[str, Any]:
+        """Return live routing, active model, and provider request statistics."""
+        ollama_prov = getattr(self._provider_registry, "ollama", None)
+        agy_prov = getattr(self._provider_registry, "agy", None)
+        agy_usage = dict(getattr(agy_prov, "last_usage", {}) or {}) if agy_prov else {}
+        return {
+            "prefer_local": bool(self.prefer_local),
+            "active_model": str(getattr(ollama_prov, "model_name", "") or "") if ollama_prov else "",
+            "requests_total": int(self._usage_stats["requests_total"]),
+            "requests_by_provider": dict(self._usage_stats["requests_by_provider"]),
+            "last_provider": self._usage_stats["last_provider"],
+            "last_model": self._usage_stats["last_model"],
+            "last_latency_ms": self._usage_stats["last_latency_ms"],
+            "agy": {
+                "mode": AGY_MODE,
+                "available": bool(getattr(agy_prov, "available", False)) if agy_prov else False,
+                "unavailable_reason": str(getattr(agy_prov, "unavailable_reason", "")) if agy_prov else "unavailable",
+                "last_usage": agy_usage,
+            },
+            "providers": self.get_provider_health(),
+        }
 
     def register_status_callback(self, callback: Callable[[str], None]):
         self._status_callback = callback
@@ -504,6 +583,13 @@ class LLMRouter(ILLMProvider):
         command = str(normalized_args.get("command") or user_message or "").strip()
         lower = command.lower()
 
+        if "youtube" in lower and ("play" in lower or "song" in lower or "search" in lower):
+            from skills.browser_skill import BrowserSkill
+
+            yt = BrowserSkill._normalize_command(command)
+            if yt.get("tool_name") == "browser_play_youtube":
+                return "browser_play_youtube", {"query": yt["query"]}
+
         if "search for " in lower:
             query = command[lower.index("search for ") + len("search for ") :].strip(
                 " ."
@@ -560,9 +646,24 @@ class LLMRouter(ILLMProvider):
                 )
                 data = json.loads(router_result)
                 names = [tool.get("name", "") for tool in data.get("tools", [])]
-                discovered = [
-                    name_to_schema[name] for name in names if name in name_to_schema
-                ]
+                expanded: list[str] = []
+                alias_map = {
+                    "browser": [
+                        "browser_play_youtube",
+                        "browser_search",
+                        "browser_navigate",
+                        "browser_list_tabs",
+                        "browser_extract_text",
+                    ],
+                    "youtube_music": ["browser_play_youtube"],
+                }
+                for raw_name in names:
+                    if raw_name in name_to_schema and raw_name not in expanded:
+                        expanded.append(raw_name)
+                    for mapped in alias_map.get(raw_name, ()):
+                        if mapped in name_to_schema and mapped not in expanded:
+                            expanded.append(mapped)
+                discovered = [name_to_schema[name] for name in expanded]
                 if discovered:
                     print(
                         f"   🔍 search_tools: router returned {len(discovered)} tools"
@@ -878,15 +979,18 @@ class LLMRouter(ILLMProvider):
             if not is_avail:
                 continue
 
+            t0 = time.monotonic()
             response = await self._call_provider(
                 name, method, user_message, history, tools if name != "Gemini" else None
             )
 
             if getattr(self, "_last_batch_should_halt", False):
                 response = self._last_batch_halt_message
+                self._record_usage(name, int((time.monotonic() - t0) * 1000))
                 break
 
             if response:
+                self._record_usage(name, int((time.monotonic() - t0) * 1000))
                 break
 
         if response is None:

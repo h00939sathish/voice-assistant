@@ -25,6 +25,10 @@ def test_buddy_routes_are_registered():
     assert {
         "/buddy/status",
         "/buddy/state",
+        "/buddy/usage",
+        "/buddy/orb",
+        "/buddy/routing",
+        "/buddy/personality",
         "/buddy/chat",
         "/buddy/chat/stream",
         "/buddy/tool",
@@ -35,6 +39,15 @@ def test_buddy_routes_are_registered():
         "/buddy/wake-word/start",
         "/buddy/wake-word/stop",
     }.issubset(paths)
+
+
+def test_usage_summary_returns_starting_payload_before_assistant():
+    api_server = load_api_server()
+    usage = asyncio.run(api_server.usage_summary())
+    assert usage["status"] == "starting"
+    assert "llm" in usage
+    assert "memory" in usage
+    assert "personality" in usage
 
 
 def test_status_reports_starting_before_assistant_injection():

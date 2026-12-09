@@ -377,6 +377,17 @@ class AuthorityGate:
         if not signals:
             return None
 
+        if tool_name == "memory_control":
+            # The skill owns its own two-step confirmation for deletes, and its
+            # arguments are the full user utterance. Natural language such as
+            # "please save it" must not be mistaken for a file write.
+            if any(
+                word in signals
+                for word in ("clear memories", "delete memory", "forget memory")
+            ):
+                return RiskLevel.MEDIUM
+            return RiskLevel.LOW
+
         if tool_name == "calendar":
             if "create" in signals:
                 return RiskLevel.HIGH
@@ -431,6 +442,8 @@ class AuthorityGate:
                 action = (args or {}).get("action", "")
                 if action == "close":
                     return RiskLevel.HIGH
+                if action == "list":
+                    return RiskLevel.LOW
                 return RiskLevel.MEDIUM
             if cmd == "accessibility":
                 uia_action = (args or {}).get("uia_action", "")

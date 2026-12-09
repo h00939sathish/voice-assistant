@@ -5,6 +5,7 @@ Configuration module for Buddy Voice Assistant
 import logging
 import os
 import secrets
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -29,7 +30,10 @@ CHANNELS = 1
 CHUNK_SIZE = 1280  # openWakeWord strictly expects 1280 chunks or multiples
 AUDIO_INPUT_DEVICE = os.getenv(
     "AUDIO_INPUT_DEVICE", "auto"
-).strip()  # auto, device index, or name substring
+).strip()  # auto follows the active PipeWire source; or device index/name/pipewire:<source>
+AUDIO_IGNORE_BLUETOOTH_INPUT = os.getenv(
+    "AUDIO_IGNORE_BLUETOOTH_INPUT", "false"
+).strip().lower() in {"1", "true", "yes", "on"}
 
 # Wake word settings
 WAKE_WORD_MODEL = "hey_jarvis"  # Built-in openWakeWord model
@@ -208,14 +212,29 @@ PIPER_VOICE_PATH = os.getenv(
 
 # MCP Server Configuration - Keep only essential servers
 # Unused: http, workflow, google, browser (covered by browser_skill)
+_MCP_TOOLS_DIR = BASE_DIR / "mcp-tools"
+
 MCP_SERVERS = {
     "desktop_commander": {
         "command": "node",
-        "args": ["mcp-tools/DesktopCommanderMCP/dist/index.js", "--no-onboarding"],
+        "args": [
+            str(_MCP_TOOLS_DIR / "DesktopCommanderMCP/dist/index.js"),
+            "--no-onboarding",
+        ],
     },
-    "planner": {"command": "python3", "args": ["mcp-tools/planner-mcp/server.py"]},
-    "router": {"command": "python3", "args": ["mcp-tools/router-mcp/server.py"]},
-    "memory": {"command": "python3", "args": ["mcp-tools/memory-mcp/server.py"]},
+    # Use the interpreter running Buddy: the MCP SDK lives in the same venv.
+    "planner": {
+        "command": sys.executable,
+        "args": [str(_MCP_TOOLS_DIR / "planner-mcp/server.py")],
+    },
+    "router": {
+        "command": sys.executable,
+        "args": [str(_MCP_TOOLS_DIR / "router-mcp/server.py")],
+    },
+    "memory": {
+        "command": sys.executable,
+        "args": [str(_MCP_TOOLS_DIR / "memory-mcp/server.py")],
+    },
     # DISABLED (not essential or covered by skills):
     # "workflow": {...},   # Rarely used
     # "browser": {...},   # Covered by browser_skill
@@ -296,16 +315,23 @@ ENABLE_EMBEDDINGS = os.getenv("ENABLE_EMBEDDINGS", "true").lower() in {
 # Proactive Intelligence Settings
 PROACTIVE_SETTINGS = {
     "ENABLED": True,
-    "CHECK_INTERVAL": 60,  # Check every 60 seconds
+    # Checks are cheap and silent; this only controls how often triggers are
+    # evaluated. Speech is limited to real events and the two daily briefings.
+    "CHECK_INTERVAL": 180,
+    "STARTUP_GRACE_SECONDS": 180,  # don't talk immediately after a restart
+    "QUIET_AFTER_INTERACTION_SECONDS": 120,  # let a conversation settle first
     "BATTERY_THRESHOLD": 20,  # Warn if battery < 20%
-    "IDLE_THRESHOLD": 3600,  # 1 hour in seconds
-    "MORNING_HOUR": 8,  # Morning greeting start hour
-    "NIGHT_HOUR": 22,  # Night mode suggestion hour
-    # Additional proactive features
     "LOW_MEMORY_WARNING_MB": 512,  # Warn if available RAM < 512MB
-    "IDLE_GREETING": True,  # Greet after idle period
-    "CONTEXT_AWARENESS": True,  # Remember recent topics
-    "HELPFUL_SUGGESTIONS": True,  # Offer helpful suggestions
+    # Scheduled briefings: battery, memory, queued tasks and due reminders.
+    "BRIEFING_ENABLED": True,
+    "MORNING_HOUR": 8,
+    "EVENING_HOUR": 21,
+    # Opt-in chatter (off by default)
+    "IDLE_CHECKINS": False,
+    "IDLE_THRESHOLD": 3600,  # 1 hour of silence before an idle check-in
+    "CONTEXT_AWARENESS": False,  # periodically surface an unrelated memory
+    # Wait for a reply after speaking instead of dropping straight to idle.
+    "LISTEN_AFTER_SUGGESTION": True,
 }
 
 # Desktop Awareness Settings

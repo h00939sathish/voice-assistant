@@ -168,6 +168,7 @@ class VoiceAssistant:
         self._interrupt_threshold: float = INTERRUPT_THRESHOLD
         self._interrupt_ms: int = INTERRUPT_MS
         self._followup_count: int = 0
+        self._proactive_listen_deadline: float | None = None
         self._orb_is_hidden: bool = True
         self._mic_released: bool = True
         self._low_memory_mode: bool = LOW_MEMORY_MODE
@@ -386,6 +387,8 @@ class VoiceAssistant:
         self.proactive_engine = init_proactive_engine(self.personality)
         if self.proactive_engine and hasattr(self.proactive_engine, "memory_system"):
             self.proactive_engine.memory_system = self.long_term_memory
+        if self.proactive_engine and hasattr(self.proactive_engine, "task_executor"):
+            self.proactive_engine.task_executor = self.task_executor
 
         self.monitor = get_monitor()
         logger.info("🚀 Buddy core initialized!")
@@ -501,6 +504,7 @@ class VoiceAssistant:
         self._warm_stt_async()
         self._idle_since = time.time()
         self._followup_count = 0
+        self._proactive_listen_deadline = None
         self._orb_is_hidden = False
         self._transition(AssistantState.LISTENING)
         if self.orb:
@@ -634,6 +638,8 @@ class VoiceAssistant:
                 if self.wake_detector:
                     detected = self.wake_detector.process_audio(chunk)
                     if detected:
+                        self._in_session = True
+                        logger.info("   🎙️ Wake word detected — session started")
                         await self._greet_and_listen()
                         return
                 break
@@ -648,7 +654,14 @@ class VoiceAssistant:
                     self._transition(AssistantState.SPEAKING)
                     self.tts.stop()
                     await self.tts.speak_streaming(suggestion)
-                    self._enter_idle()
+                    if self.proactive_engine.settings.get(
+                        "LISTEN_AFTER_SUGGESTION", True
+                    ):
+                        logger.info("   👂 Listening for a reply to the suggestion")
+                        self._enter_listening()
+                        self._proactive_listen_deadline = time.time() + 15.0
+                    else:
+                        self._enter_idle()
 
         elif self.state == AssistantState.LISTENING:
 
@@ -659,10 +672,14 @@ class VoiceAssistant:
             if self._low_memory_mode and hasattr(self.stt, "reload_if_needed"):
                 await asyncio.to_thread(self.stt.reload_if_needed)
 
+            listen_timeout = 15.0
+            if self._proactive_listen_deadline is not None:
+                listen_timeout = max(1.0, self._proactive_listen_deadline - time.time())
+
             audio_bytes = await asyncio.to_thread(
                 self.stt.listen_with_vad,
                 self.audio,
-                15.0,
+                listen_timeout,
                 audio_level_callback=on_audio_level,
             )
 
@@ -670,10 +687,19 @@ class VoiceAssistant:
                 self.orb.set_audio_level(0.0)
 
             if audio_bytes:
+                self._proactive_listen_deadline = None
                 self._transition(AssistantState.PROCESSING)
                 self._idle_since = time.time()
                 await self._process_speech(audio_bytes)
-            elif self._in_session and time.time() - self._last_activity < self._session_idle_timeout:
+            elif self._proactive_listen_deadline is not None:
+                logger.info("   🤫 No reply to the suggestion — back to idle")
+                self._proactive_listen_deadline = None
+                self._in_session = False
+                self._enter_idle()
+            elif (
+                self._in_session
+                and time.time() - self._last_activity < self._session_idle_timeout
+            ):
                 pass
             else:
                 self._in_session = False
@@ -697,6 +723,8 @@ class VoiceAssistant:
             return
         self.wake_detector = handle.wake_detector
         self.task_executor = handle.task_executor
+        if self.proactive_engine is not None:
+            self.proactive_engine.task_executor = self.task_executor
 
     async def _process_speech(self, audio_bytes: bytes) -> None:
         text, confidence = self.stt.transcribe(audio_bytes)

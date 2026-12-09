@@ -203,9 +203,34 @@ class HyprlandBackend:
                 argv = ["foot", "-e", *argv]
             return self._dispatch_exec(argv)
 
+        # Common browser aliases on Linux when "chrome" / "browser" is requested
+        if query in {"chrome", "google chrome", "google-chrome", "browser"}:
+            for candidate_bin in ("google-chrome-stable", "google-chrome", "brave", "omarchy-launch-browser", "chromium"):
+                resolved = shutil.which(candidate_bin)
+                if resolved:
+                    return self._dispatch_exec([resolved])
+
         binary = shutil.which(query)
         if binary:
             return self._dispatch_exec([binary])
+        return False
+
+    def open_url(self, url: str, browser: str | None = None) -> bool:
+        clean = (url or "").strip()
+        if not clean:
+            return False
+        if not clean.startswith(("http://", "https://")):
+            clean = "https://" + clean
+        preferred = (browser or "").strip().lower()
+        if preferred in {"chrome", "google chrome", "brave"}:
+            for candidate_bin in ("google-chrome-stable", "google-chrome", "brave"):
+                resolved = shutil.which(candidate_bin)
+                if resolved:
+                    return self._dispatch_exec([resolved, clean])
+        for launcher in ("omarchy-launch-browser", "brave", "chromium", "xdg-open"):
+            resolved = shutil.which(launcher)
+            if resolved:
+                return self._dispatch_exec([resolved, clean])
         return False
 
     def _dispatch_exec(self, argv: list[str]) -> bool:
@@ -243,28 +268,77 @@ class HyprlandBackend:
     def list_windows(self) -> list[WindowInfo]:
         return self._clients()
 
+    def active_window(self) -> WindowInfo | None:
+        result = _run(["hyprctl", "activewindow", "-j"])
+        if result is None or result.returncode != 0:
+            return None
+        try:
+            item = json.loads(result.stdout or "{}")
+        except json.JSONDecodeError:
+            return None
+        addr = str(item.get("address", ""))
+        if not addr:
+            return None
+        workspace = item.get("workspace") or {}
+        return WindowInfo(
+            id=addr,
+            title=str(item.get("title", "")),
+            app=str(item.get("class") or item.get("initialClass") or ""),
+            workspace=workspace.get("id"),
+            pid=item.get("pid"),
+        )
+
     def _match(self, match: str) -> WindowInfo | None:
         needle = match.strip().lower()
         if not needle:
             return None
-        for window in self._clients():
+        clients = self._clients()
+        for window in clients:
             if needle == window.id.lower():
                 return window
-        for window in self._clients():
+        for window in clients:
             if needle in window.title.lower() or needle in window.app.lower():
                 return window
+        if needle == "browser":
+            for alias in ("brave", "chrome", "chromium", "firefox"):
+                for window in clients:
+                    if alias in window.app.lower() or alias in window.title.lower():
+                        return window
         return None
+
+    def _focus_address(self, address: str) -> bool:
+        if _dispatch(f'hl.dsp.focus({{ window = "address:{address}" }})'):
+            return True
+        result = _run(
+            ["hyprctl", "dispatch", "focuswindow", f"address:{address}"]
+        )
+        return bool(result and result.returncode == 0)
 
     def focus_window(self, match: str) -> bool:
         window = self._match(match)
         if window is None:
             return False
-        if _dispatch(f'hl.dsp.focus({{ window = "address:{window.id}" }})'):
-            return True
-        result = _run(
-            ["hyprctl", "dispatch", "focuswindow", f"address:{window.id}"]
-        )
-        return bool(result and result.returncode == 0)
+        return self._focus_address(window.id)
+
+    def cycle_window(self, reverse: bool = False) -> WindowInfo | None:
+        """Focus the next (or previous) open window and return it."""
+        windows = self._clients()
+        if not windows:
+            return None
+        if len(windows) == 1:
+            return windows[0] if self._focus_address(windows[0].id) else None
+        active = self.active_window()
+        step = -1 if reverse else 1
+        target_idx = 0
+        if active is not None:
+            for idx, win in enumerate(windows):
+                if win.id == active.id:
+                    target_idx = (idx + step) % len(windows)
+                    break
+        target = windows[target_idx]
+        if self._focus_address(target.id):
+            return target
+        return None
 
     def close_window(self, match: str) -> bool:
         window = self._match(match)

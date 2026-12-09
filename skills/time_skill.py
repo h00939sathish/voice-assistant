@@ -8,7 +8,14 @@ from skills.base_skill import BaseSkill, skill
 
 @skill(
     name="time",
-    keywords=["time", "clock", "what time", "current time"],
+    keywords=[
+        "what time",
+        "what's the time",
+        "what is the time",
+        "current time",
+        "tell me the time",
+        "time is it",
+    ],
     description="Tells the current time",
     priority=10,  # High priority - simple, fast response
 )

@@ -3,44 +3,82 @@ Google Search Skill — searches via Google Custom Search API.
 Runs as an MCP-isolated subprocess to keep aiohttp/requests out of the main process heap.
 """
 
+import asyncio
 import os
+import sys
+from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 from skills.base_skill import BaseSkill, skill
 
 
 @skill(
     name="google_search",
-    keywords=["search for", "google", "find info on", "look up", "who is", "what is"],
-    description="Searches the web using Google Custom Search API",
+    keywords=["search for", "google for", "search google for", "google search", "find info on", "look up"],
+    description="Searches the web using Google Custom Search API or a keyless HTTP fallback",
     mcp_isolated=True,  # ← runs as subprocess: aiohttp stays out of main process
 )
 class GoogleSearchSkill(BaseSkill):
-    """Web search via Google Custom Search API."""
+    """Web search via Google Custom Search API with keyless DuckDuckGo/Bing fallback."""
+
+    _QUERY_PREFIXES = (
+        "search google for",
+        "google search",
+        "search for",
+        "google for",
+        "find info on",
+        "look up",
+        "who is",
+        "what is",
+        "google",
+    )
+
+    @classmethod
+    def _clean_query(cls, query: str) -> str:
+        search_term = (query or "").strip()
+        lowered = search_term.lower()
+        # Longest prefix first: "google search cats" must not become
+        # "search cats" after stripping the bare "google".
+        for kw in sorted(cls._QUERY_PREFIXES, key=len, reverse=True):
+            if lowered.startswith(kw):
+                search_term = search_term[len(kw) :].strip()
+                break
+        return search_term
+
+    async def _fallback_search(self, search_term: str) -> str:
+        """Fall back to keyless DuckDuckGo HTTP search when Google keys are unset."""
+        try:
+            from assistant.web_agent import quick_search_http
+
+            results = await asyncio.wait_for(
+                quick_search_http(search_term, max_results=3), timeout=6.0
+            )
+        except Exception as e:
+            return f"I can't search the web right now: {e}"
+
+        if not results:
+            return f"No results found for '{search_term}'."
+
+        lines = [f"Here's what I found for '{search_term}':\n"]
+        for r in results[:3]:
+            snippet = r.get("snippet", "")
+            lines.append(f"🔹 {r['title']}\n   {snippet}\n   {r['url']}")
+        return "\n\n".join(lines)
 
     async def handle(self, query: str, context: dict) -> str:
+        search_term = self._clean_query(query)
+        if not search_term:
+            return "What would you like me to search for?"
+
         # Use standard Google API key (same key works for Custom Search if enabled)
         api_key = os.getenv("YOUTUBE_API_KEY") or os.getenv("GOOGLE_API_KEY")
         cx = os.getenv("GOOGLE_SEARCH_ENGINE_ID")
 
         if not api_key or not cx:
-            return (
-                "I need a Google API Key (YOUTUBE_API_KEY or GOOGLE_API_KEY) "
-                "and a GOOGLE_SEARCH_ENGINE_ID to search the web."
-            )
-
-        # Strip keyword prefix from query
-        search_term = query
-        for kw in [
-            "search for",
-            "google",
-            "find info on",
-            "look up",
-            "who is",
-            "what is",
-        ]:
-            if query.lower().startswith(kw):
-                search_term = query[len(kw) :].strip()
-                break
+            return await self._fallback_search(search_term)
 
         try:
             import aiohttp

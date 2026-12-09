@@ -1,16 +1,14 @@
 """
-Orb Overlay - Siri-like glowing orb for visual feedback
+Orb Overlay - Siri-like layered HUD orb, screen-clamped transcription pill,
+and glassmorphic conversation drawer.
 Runs in a separate process to avoid blocking the main assistant loop.
-
-Refactored to separate modules:
-- orb_animations.py: Animation definitions and updates
-- orb_renderer.py: Rendering and drawing logic
 """
 
 import json
 import logging
 import os
 import sys
+from datetime import datetime
 from multiprocessing import Process, Queue
 from pathlib import Path
 
@@ -26,12 +24,13 @@ try:
         QColor,
         QPainter,
         QPen,
-        QRadialGradient,
     )
     from PyQt6.QtWidgets import (
         QApplication,
         QFrame,
+        QHBoxLayout,
         QLabel,
+        QPushButton,
         QScrollArea,
         QSizePolicy,
         QVBoxLayout,
@@ -48,61 +47,143 @@ except ImportError:
 
 from assistant.orb_animations import (
     STATE_COLORS,
+    STATE_LABELS,
+    OrbAnimations,
     OrbState,
     ParticleSystem,
+    compute_anchored_panel_geometry,
 )
+from assistant.orb_renderer import OrbRenderer
+
+
+def _screen_rect() -> tuple[int, int, int, int]:
+    if not PYQT_AVAILABLE:
+        return (0, 0, 1920, 1080)
+    screen = QApplication.primaryScreen()
+    if screen is None:
+        return (0, 0, 1920, 1080)
+    geom = screen.availableGeometry()
+    return (geom.x(), geom.y(), geom.width(), geom.height())
 
 
 class MessageWidget(QFrame):
-    """Modern message bubble for history panel."""
+    """Sleek message bubble for the conversation drawer."""
 
-    def __init__(self, text: str, is_user: bool = True):
+    def __init__(self, text: str, is_user: bool = True, timestamp: str | None = None):
         super().__init__()
-        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.setFrameShape(QFrame.Shape.NoFrame)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(3)
 
-        bg_color = "rgba(74, 144, 217, 40)" if is_user else "rgba(255, 255, 255, 20)"
-        border_color = (
-            "rgba(74, 144, 217, 100)" if is_user else "rgba(255, 255, 255, 40)"
+        role_label = "You" if is_user else "Buddy"
+        stamp = timestamp or datetime.now().strftime("%H:%M")
+
+        bg_color = (
+            "rgba(56, 189, 248, 34)" if is_user else "rgba(255, 255, 255, 16)"
         )
-        text_color = "#E0E0E0"
+        border_color = (
+            "rgba(56, 189, 248, 95)" if is_user else "rgba(255, 255, 255, 36)"
+        )
+        meta_color = "#7DD3FC" if is_user else "#94A3B8"
 
         self.setStyleSheet(f"""
-            QFrame {{
+            MessageWidget {{
                 background-color: {bg_color};
                 border: 1px solid {border_color};
-                border-radius: 10px;
-                margin: 2px;
-            }}
-            QLabel {{
-                background: transparent;
-                border: none;
-                color: {text_color};
-                font-family: 'Segoe UI', sans-serif;
-                font-size: 13px;
+                border-radius: 12px;
+                margin: 2px 0px;
             }}
         """)
 
+        meta = QLabel(f"{role_label} · {stamp}")
+        meta.setStyleSheet(
+            f"background: transparent; border: none; color: {meta_color}; "
+            "font-family: 'JetBrainsMono Nerd Font', sans-serif; "
+            "font-size: 10px; font-weight: 600;"
+        )
+        layout.addWidget(meta)
+
         label = QLabel(text)
         label.setWordWrap(True)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setStyleSheet(
+            "background: transparent; border: none; color: #E8ECF2; "
+            "font-family: 'JetBrainsMono Nerd Font', sans-serif; font-size: 12px;"
+        )
         layout.addWidget(label)
 
 
 class HistoryPanel(QWidget):
-    """Glassmorphism history panel that slides out from the side."""
+    """Glassmorphism conversation drawer anchored inside screen bounds."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setWindowTitle("BuddyHistory")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.Tool
             | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(300, 400)
+        self.setFixedSize(340, 420)
+
+        self._state_color = QColor(*STATE_COLORS[OrbState.IDLE])
+        self._state_label = STATE_LABELS[OrbState.IDLE]
+        self._message_count = 0
 
         self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(10, 10, 10, 10)
+        self.main_layout.setContentsMargins(12, 12, 12, 12)
+        self.main_layout.setSpacing(8)
+
+        # Header row
+        header = QWidget()
+        header.setStyleSheet("background: transparent;")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(4, 2, 4, 4)
+        header_layout.setSpacing(8)
+
+        self._dot_label = QLabel("●")
+        self._dot_label.setStyleSheet(
+            "background: transparent; color: #6E7C94; font-size: 11px;"
+        )
+        header_layout.addWidget(self._dot_label)
+
+        self._header_title = QLabel("Buddy · READY")
+        self._header_title.setStyleSheet(
+            "background: transparent; color: #E8ECF2; "
+            "font-family: 'JetBrainsMono Nerd Font', sans-serif; "
+            "font-size: 12px; font-weight: 700;"
+        )
+        header_layout.addWidget(self._header_title)
+        header_layout.addStretch()
+
+        close_btn = QPushButton("✕")
+        close_btn.setFixedSize(22, 22)
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setStyleSheet("""
+            QPushButton {
+                background: rgba(255, 255, 255, 18);
+                border: 1px solid rgba(255, 255, 255, 36);
+                border-radius: 11px;
+                color: #CBD5E1;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            QPushButton:hover {
+                background: rgba(239, 68, 68, 90);
+                color: #FFFFFF;
+            }
+        """)
+        close_btn.clicked.connect(self.hide_panel)
+        header_layout.addWidget(close_btn)
+        self.main_layout.addWidget(header)
+
+        # Divider
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background: rgba(255, 255, 255, 24); border: none;")
+        self.main_layout.addWidget(divider)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -113,7 +194,19 @@ class HistoryPanel(QWidget):
         self.container = QWidget()
         self.container.setStyleSheet("background: transparent;")
         self.container_layout = QVBoxLayout(self.container)
+        self.container_layout.setContentsMargins(0, 0, 0, 0)
+        self.container_layout.setSpacing(6)
         self.container_layout.addStretch()
+
+        self._empty_label = QLabel("No conversation messages yet.\nRight-click the orb to toggle this drawer.")
+        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_label.setWordWrap(True)
+        self._empty_label.setStyleSheet(
+            "background: transparent; color: #94A3B8; "
+            "font-family: 'JetBrainsMono Nerd Font', sans-serif; "
+            "font-size: 11px; padding: 24px 12px;"
+        )
+        self.container_layout.insertWidget(0, self._empty_label)
 
         self.scroll.setWidget(self.container)
         self.main_layout.addWidget(self.scroll)
@@ -123,11 +216,31 @@ class HistoryPanel(QWidget):
         self._auto_hide_timer.timeout.connect(self._auto_hide)
         self.hide()
 
+    def set_orb_state(self, state: OrbState, color: QColor):
+        self._state_color = QColor(color)
+        self._state_label = STATE_LABELS.get(state, state.value.upper()) or "IDLE"
+        hex_c = self._state_color.name()
+        self._dot_label.setStyleSheet(
+            f"background: transparent; color: {hex_c}; font-size: 11px;"
+        )
+        self._header_title.setText(f"Buddy · {self._state_label}")
+        if self._is_visible:
+            self.update()
+
     def add_message(self, text: str, is_user: bool = True):
+        if self._message_count == 0 and self._empty_label is not None:
+            self._empty_label.hide()
+        self._message_count += 1
         msg = MessageWidget(text, is_user)
         self.container_layout.insertWidget(self.container_layout.count() - 1, msg)
+        # Keep recent 40 messages in drawer so it stays light
+        while self._message_count > 40:
+            item = self.container_layout.takeAt(1)
+            if item and item.widget():
+                item.widget().deleteLater()
+            self._message_count -= 1
         QTimer.singleShot(
-            100,
+            80,
             lambda: self.scroll.verticalScrollBar().setValue(
                 self.scroll.verticalScrollBar().maximum()
             ),
@@ -152,7 +265,7 @@ class HistoryPanel(QWidget):
         if self._is_visible:
             self.hide_panel()
         else:
-            self.show_panel()
+            self.show_panel(auto_hide_ms=0)
 
     def _auto_hide(self):
         if self._is_visible:
@@ -161,20 +274,31 @@ class HistoryPanel(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        bg_color = QColor(30, 30, 30, 180)
+        bg_color = QColor(16, 19, 24, 228)
         painter.setBrush(bg_color)
-        painter.setPen(QPen(QColor(255, 255, 255, 40), 1))
-        painter.drawRoundedRect(self.rect(), 15, 15)
+        border = QColor(self._state_color)
+        border.setAlpha(95)
+        painter.setPen(QPen(border, 1.4))
+        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 16, 16)
 
 
 class TranscriptionWidget(QLabel):
-    """Floating text that appears below the orb with character-by-character typing animation."""
+    """Floating glass transcription pill anchored above or below the orb."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setWindowTitle("BuddyTranscript")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setWordWrap(True)
-        self.setFixedWidth(350)
+        self.setMaximumWidth(380)
         self._full_text = ""
         self._typed_chars = 0
         self._is_partial = False
@@ -182,7 +306,7 @@ class TranscriptionWidget(QLabel):
         self._hide_timer.timeout.connect(self.hide)
         self._type_timer = QTimer()
         self._type_timer.timeout.connect(self._advance_char)
-        self._type_speed_ms = 30
+        self._type_speed_ms = 24
         self.hide()
 
     def set_text(self, text: str, is_partial: bool = False):
@@ -209,30 +333,52 @@ class TranscriptionWidget(QLabel):
         if self._typed_chars < len(self._full_text):
             self._typed_chars += 1
             self.setText(self._full_text[: self._typed_chars])
+            self.adjustSize()
         else:
             self._type_timer.stop()
             self._hide_timer.start(4000)
 
     def _apply_style(self, is_partial: bool):
-        bg_opacity = "100" if is_partial else "180"
-        text_color = "#AAAAAA" if is_partial else "#FFFFFF"
+        bg_opacity = "185" if is_partial else "228"
+        text_color = "#CBD5E1" if is_partial else "#F8FAFC"
+        border_color = (
+            "rgba(56, 189, 248, 120)" if is_partial else "rgba(255, 255, 255, 70)"
+        )
         self.setStyleSheet(f"""
             QLabel {{
                 color: {text_color};
-                font-size: 15px;
-                font-family: 'Segoe UI', sans-serif;
-                background: rgba(0, 0, 0, {bg_opacity});
-                padding: 12px 20px;
-                border-radius: 20px;
-                border: 1px solid rgba(255, 255, 255, {"30" if is_partial else "60"});
+                font-size: 13px;
+                font-family: 'JetBrainsMono Nerd Font', sans-serif;
+                background: rgba(16, 19, 24, {bg_opacity});
+                padding: 9px 16px;
+                border-radius: 16px;
+                border: 1px solid {border_color};
             }}
         """)
         self.adjustSize()
 
-    def position_below(self, orb_x: int, orb_y: int, orb_size: int):
-        x = orb_x + (orb_size - self.width()) // 2
-        y = orb_y + orb_size + 10
+    def position_near_orb(
+        self, orb_x: int, orb_y: int, orb_width: int, orb_height: int
+    ):
+        self.adjustSize()
+        w = max(self.width(), 120)
+        h = max(self.height(), 36)
+        x, y = compute_anchored_panel_geometry(
+            orb_x,
+            orb_y,
+            orb_width,
+            orb_height,
+            w,
+            h,
+            _screen_rect(),
+            placement="vertical",
+            gap=8,
+            margin=12,
+        )
         self.move(x, y)
+
+    def position_below(self, orb_x: int, orb_y: int, orb_size: int):
+        self.position_near_orb(orb_x, orb_y, orb_size, orb_size)
 
 
 if PYQT_AVAILABLE:
@@ -280,22 +426,22 @@ if PYQT_AVAILABLE:
             painter.setOpacity(self._current_opacity)
             painter.fillRect(self.rect(), QColor(0, 0, 0, 160))
 
-    from assistant.orb_animations import OrbAnimations
-
     class OrbWindow(QWidget):
-        """Transparent window with animated glowing orb."""
+        """Transparent floating window with redesigned HUD orb and state pill."""
 
         def __init__(self, size: int = 200):
             super().__init__()
             self.setWindowTitle("BuddyOrb")
             self._size = size
+            self._win_width = size
+            self._win_height = size + 30
             self._state = OrbState.HIDDEN
-            self._base_color = QColor(74, 144, 217, 220)
+            self._base_color = QColor(*STATE_COLORS[OrbState.IDLE])
             self._emotion_tint: tuple[int, int, int] | None = None
             self._audio_level = 0.0
 
             self._is_hovered = False
-            self._shake_offset = 0
+            self._shake_offset = 0.0
             self._shake_timer = QTimer()
             self._shake_timer.timeout.connect(self._update_shake)
 
@@ -307,6 +453,7 @@ if PYQT_AVAILABLE:
 
             self._particles = ParticleSystem()
             self._animations = OrbAnimations()
+            self._renderer = OrbRenderer(size, self._base_color)
 
             self._drag_start = QPoint()
             self._dragging = False
@@ -320,7 +467,7 @@ if PYQT_AVAILABLE:
                 | Qt.WindowType.Tool
             )
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-            self.setFixedSize(size, size)
+            self.setFixedSize(self._win_width, self._win_height)
             self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             self.setMouseTracking(True)
 
@@ -353,14 +500,14 @@ if PYQT_AVAILABLE:
                 pass
 
         def _position_window(self):
-            screen = QApplication.primaryScreen().geometry()
+            sx, sy, sw, sh = _screen_rect()
             if self._loaded_pos:
                 x, y = self._loaded_pos
-                x = max(0, min(x, screen.width() - self._size))
-                y = max(0, min(y, screen.height() - self._size))
+                x = max(sx, min(x, sx + sw - self._win_width))
+                y = max(sy, min(y, sy + sh - self._win_height))
             else:
-                x = screen.width() - self._size + 10
-                y = screen.height() - self._size - 50
+                x = sx + sw - self._win_width - 20
+                y = sy + sh - self._win_height - 24
             self.move(x, y)
             if hasattr(self, "history"):
                 self._update_history_pos()
@@ -369,11 +516,25 @@ if PYQT_AVAILABLE:
 
         def _update_history_pos(self):
             if hasattr(self, "history"):
-                self.history.move(self.x() - 180, self.y() - 410)
+                x, y = compute_anchored_panel_geometry(
+                    self.x(),
+                    self.y(),
+                    self._win_width,
+                    self._win_height,
+                    self.history.width(),
+                    self.history.height(),
+                    _screen_rect(),
+                    placement="horizontal",
+                    gap=12,
+                    margin=12,
+                )
+                self.history.move(x, y)
 
         def _update_transcription_pos(self):
             if hasattr(self, "transcription"):
-                self.transcription.position_below(self.x(), self.y() - 50, self._size)
+                self.transcription.position_near_orb(
+                    self.x(), self.y(), self._win_width, self._win_height
+                )
 
         def add_history(self, text: str, is_user: bool):
             self.history.add_message(text, is_user)
@@ -386,6 +547,7 @@ if PYQT_AVAILABLE:
             self._audio_level = max(0.0, min(1.0, level))
 
         def history_toggle(self):
+            self._update_history_pos()
             self.history.toggle()
 
         def mousePressEvent(self, event):
@@ -405,7 +567,10 @@ if PYQT_AVAILABLE:
                 if not self._dragging and (delta - self.pos()).manhattanLength() > 5:
                     self._dragging = True
                 if self._dragging:
-                    self.move(delta)
+                    sx, sy, sw, sh = _screen_rect()
+                    cx = max(sx, min(delta.x(), sx + sw - self._win_width))
+                    cy = max(sy, min(delta.y(), sy + sh - self._win_height))
+                    self.move(cx, cy)
                     self._check_snap_hint(event.globalPosition().toPoint())
                     self._update_history_pos()
                     self._update_transcription_pos()
@@ -420,6 +585,8 @@ if PYQT_AVAILABLE:
                     self._dragging = False
                     self._show_snap_hint = False
                     self.update()
+                else:
+                    self.history_toggle()
                 self._drag_start = QPoint()
             super().mouseReleaseEvent(event)
 
@@ -459,24 +626,32 @@ if PYQT_AVAILABLE:
             super().moveEvent(event)
 
         def set_emotion_tint(self, rgb: tuple[int, int, int] | None):
-            """Blend the assistant's mood into the orb colour (None resets)."""
+            """Blend a subtle mood warmth without obscuring the state colour."""
             self._emotion_tint = rgb
             self._apply_base_color()
             self.update()
 
         def _apply_base_color(self):
-            rgba = STATE_COLORS.get(self._state, (100, 100, 100, 180))
-            if self._emotion_tint is None:
+            rgba = STATE_COLORS.get(self._state, (110, 124, 148, 200))
+            if self._emotion_tint is None or self._state in {
+                OrbState.LISTENING,
+                OrbState.PROCESSING,
+                OrbState.ERROR,
+                OrbState.SUCCESS,
+            }:
                 self._base_color = QColor(*rgba)
-                return
-            blend = 0.55
-            r, g, b = self._emotion_tint
-            mixed = tuple(
-                int(channel * (1 - blend) + tint * blend)
-                for channel, tint in zip(rgba[:3], (r, g, b), strict=True)
-            )
-            alpha = rgba[3] if len(rgba) > 3 else 220
-            self._base_color = QColor(*mixed, alpha)
+            else:
+                blend = 0.22
+                r, g, b = self._emotion_tint
+                mixed = tuple(
+                    int(channel * (1 - blend) + tint * blend)
+                    for channel, tint in zip(rgba[:3], (r, g, b), strict=True)
+                )
+                alpha = rgba[3] if len(rgba) > 3 else 220
+                self._base_color = QColor(*mixed, alpha)
+            self._renderer.base_color = self._base_color
+            if hasattr(self, "history"):
+                self.history.set_orb_state(self._state, self._base_color)
 
         def set_state(self, state: OrbState):
             old_state = self._state
@@ -493,18 +668,20 @@ if PYQT_AVAILABLE:
 
             if state == OrbState.ERROR:
                 self._shake_timer.start(50)
+            else:
+                self._shake_timer.stop()
+                self._shake_offset = 0.0
+
+            cx = self._win_width // 2
+            cy = self._size // 2
 
             if state == OrbState.SUCCESS:
-                cx = self._size // 2
-                cy = self._size // 2
                 self._particles.starburst(
                     cx, cy, 12, QColor(*STATE_COLORS[OrbState.SUCCESS])
                 )
                 QTimer.singleShot(2000, lambda: self.set_state(OrbState.IDLE))
 
             if old_state != state:
-                cx = self._size // 2
-                cy = self._size // 2
                 if state == OrbState.LISTENING:
                     self._particles.burst(
                         cx,
@@ -563,149 +740,28 @@ if PYQT_AVAILABLE:
                 painter.save()
                 painter.translate(self._shake_offset, 0)
 
-            center = self._size // 2
-            base_radius = 60
-            max_radius = (self._size // 2) - 40
-
-            radius = self._animations.calculate_radius(
-                self._state, base_radius, max_radius
-            )
+            cx = self._win_width // 2
+            cy = self._size // 2
+            badge_y = self._win_height - 26
 
             self._particles.draw(painter)
-
-            glow_alpha = self._animations.get_glow_alpha(self._state)
-            self._draw_glow_rings(painter, center, radius, glow_alpha)
-
-            if self._is_hovered:
-                self._draw_hover_rim(painter, center, radius)
-
-            if (
-                self._state == OrbState.LISTENING
-                and self._animations.smooth_audio_level > 0.05
-            ):
-                self._draw_spectrum_bars(painter, center, radius)
-
-            self._draw_main_orb(painter, center, radius)
-            self._draw_inner_highlight(painter, center, radius)
+            self._renderer.base_color = self._base_color
+            self._renderer.draw_orb(
+                painter,
+                self._state,
+                self._animations,
+                self._is_hovered,
+                center_x=cx,
+                center_y=cy,
+                badge_y=badge_y,
+            )
 
             if self._show_snap_hint:
-                self._draw_snap_hint(painter)
+                self._renderer.set_last_pos(self.pos())
+                self._renderer.draw_snap_hint(painter)
 
             if self._state == OrbState.ERROR:
                 painter.restore()
-
-        def _draw_glow_rings(
-            self, painter: QPainter, center: int, radius: float, glow_alpha: int
-        ):
-            glow_color = QColor(self._base_color)
-            glow_color.setAlpha(glow_alpha)
-
-            for i, glow_radius in enumerate([radius + 15, radius + 25, radius + 35]):
-                alpha = int(glow_alpha * (1 - i * 0.25))
-                glow_color.setAlpha(max(0, alpha))
-                painter.setBrush(glow_color)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.drawEllipse(
-                    int(center - glow_radius),
-                    int(center - glow_radius),
-                    int(glow_radius * 2),
-                    int(glow_radius * 2),
-                )
-
-        def _draw_hover_rim(self, painter: QPainter, center: int, radius: float):
-            rim_color = QColor(
-                255, 255, 255, int(60 * self._animations.hover_glow_multiplier)
-            )
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(rim_color, 2))
-            painter.drawEllipse(
-                int(center - radius - 5),
-                int(center - radius - 5),
-                int((radius + 5) * 2),
-                int((radius + 5) * 2),
-            )
-
-        def _draw_spectrum_bars(self, painter: QPainter, center: int, radius: int):
-            bar_count = 8
-            bar_width = (radius * 1.2) / bar_count
-            max_bar_height = radius * 0.8
-            start_x = center - (radius * 0.6)
-
-            for i in range(bar_count):
-                height_factor = self._animations.smooth_audio_level * (
-                    0.3 + 0.7 * (i % 3 + 1) / 3
-                )
-                height = max(2, max_bar_height * height_factor)
-                x = start_x + i * bar_width
-                y = center + radius * 0.2 - height
-
-                bar_color = QColor(self._base_color)
-                bar_color.setAlpha(180)
-                painter.setBrush(bar_color)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.drawRect(int(x), int(y), int(bar_width - 2), int(height))
-
-        def _draw_main_orb(self, painter: QPainter, center: int, radius: float):
-            gradient = QRadialGradient(center, center, int(radius))
-            inner_color = QColor(self._base_color)
-            inner_color.setAlpha(255)
-            mid_color = QColor(self._base_color)
-            mid_color.setAlpha(200)
-            outer_color = QColor(self._base_color)
-            outer_color.setAlpha(120)
-
-            gradient.setColorAt(0, inner_color)
-            gradient.setColorAt(0.5, mid_color)
-            gradient.setColorAt(1, outer_color)
-
-            painter.setBrush(gradient)
-            border_color = QColor(255, 255, 255, 150)
-            painter.setPen(QPen(border_color, 2))
-            painter.drawEllipse(
-                int(center - radius),
-                int(center - radius),
-                int(radius * 2),
-                int(radius * 2),
-            )
-
-        def _draw_inner_highlight(self, painter: QPainter, center: int, radius: float):
-            highlight_radius = radius * 0.4
-            highlight = QRadialGradient(
-                int(center - radius * 0.2),
-                int(center - radius * 0.2),
-                int(highlight_radius),
-            )
-            highlight.setColorAt(0, QColor(255, 255, 255, 80))
-            highlight.setColorAt(1, QColor(255, 255, 255, 0))
-            painter.setBrush(highlight)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawEllipse(
-                int(center - radius * 0.2 - highlight_radius),
-                int(center - radius * 0.2 - highlight_radius),
-                int(highlight_radius * 2),
-                int(highlight_radius * 2),
-            )
-
-        def _draw_snap_hint(self, painter: QPainter):
-            screen = QApplication.primaryScreen().geometry()
-            margin = 30
-            current_pos = self.pos()
-            hw, hh = self._size // 2, self._size // 2
-
-            for _name, cx, cy in [
-                ("TL", 0, 0),
-                ("TR", screen.width(), 0),
-                ("BL", 0, screen.height()),
-                ("BR", screen.width(), screen.height()),
-            ]:
-                dx = abs(current_pos.x() + hw - cx)
-                dy = abs(current_pos.y() + hh - cy)
-                if dx < margin and dy < margin:
-                    hint_color = QColor(255, 255, 255, 100)
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.setPen(QPen(hint_color, 2))
-                    r = 8
-                    painter.drawEllipse(cx - r, cy - r, r * 2, r * 2)
 
 
 def _run_orb_process(queue: Queue):

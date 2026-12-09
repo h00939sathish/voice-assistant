@@ -36,51 +36,110 @@ _initialization_lock = asyncio.Lock()
 
 async def quick_search_http(query: str, max_results: int = 5) -> list[dict[str, str]]:
     """
-    Fast, lightweight search using DuckDuckGo HTML (no browser required).
-    Great for simple queries.
+    Fast, keyless search: DuckDuckGo HTML first, then Bing HTML.
+
+    DuckDuckGo increasingly answers scripted traffic with a 202 challenge, so a
+    second keyless source keeps voice searches working without an API key.
     """
+    import base64
+    from urllib.parse import parse_qs, urlparse
+
     import aiohttp
     from bs4 import BeautifulSoup
 
-    url = "https://html.duckduckgo.com/html/"
-    params = {"q": query}
-    headers = {"User-Agent": get_user_agent()}
+    headers = {
+        "User-Agent": get_user_agent(),
+        "Accept-Language": "en-US,en;q=0.9",
+    }
 
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, data=params, headers=headers) as resp:
-                if resp.status != 200:
-                    logger.warning(f"HTTP search failed: {resp.status}")
-                    return []
-                html = await resp.text()
+    def _unwrap_bing_url(href: str) -> str:
+        """Bing wraps results in /ck/a?...&u=a1<base64>; decode to the real URL."""
+        if "bing.com/ck/a" not in href:
+            return href
+        encoded = parse_qs(urlparse(href).query).get("u", [""])[0]
+        if not encoded.startswith("a1"):
+            return href
+        payload = encoded[2:]
+        payload += "=" * (-len(payload) % 4)
+        try:
+            return base64.urlsafe_b64decode(payload).decode("utf-8", "replace")
+        except Exception:
+            return href
 
+    def _parse_duckduckgo(html: str) -> list[dict[str, str]]:
         soup = BeautifulSoup(html, "html.parser")
-        results = []
-
+        results: list[dict[str, str]] = []
         for row in soup.select("tr")[: max_results * 2]:  # Get extra, filter later
             link = row.select_one("a.result-link")
             snippet = row.select_one("td.result-snippet")
+            if not link or not link.get("href"):
+                continue
+            href = link["href"]
+            if "duckduckgo.com" in href:
+                continue
+            results.append(
+                {
+                    "title": link.get_text(strip=True),
+                    "url": href,
+                    "snippet": snippet.get_text(strip=True) if snippet else "",
+                }
+            )
+            if len(results) >= max_results:
+                break
+        return results
 
-            if link and link.get("href"):
-                title = link.get_text(strip=True)
-                url = link["href"]
+    def _parse_bing(html: str) -> list[dict[str, str]]:
+        soup = BeautifulSoup(html, "html.parser")
+        results: list[dict[str, str]] = []
+        for item in soup.select("li.b_algo")[:max_results]:
+            link = item.select_one("h2 a")
+            if not link or not link.get("href"):
+                continue
+            snippet = item.select_one("p")
+            results.append(
+                {
+                    "title": link.get_text(" ", strip=True),
+                    "url": _unwrap_bing_url(link["href"]),
+                    "snippet": snippet.get_text(" ", strip=True) if snippet else "",
+                }
+            )
+        return results
 
-                # Skip DuckDuckGo internal links
-                if "duckduckgo.com" in url:
-                    continue
+    try:
+        async with aiohttp.ClientSession() as session:
+            try:
+                async with session.post(
+                    "https://html.duckduckgo.com/html/",
+                    data={"q": query},
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=6),
+                ) as resp:
+                    if resp.status == 200:
+                        results = _parse_duckduckgo(await resp.text())
+                        if results:
+                            logger.info(f"✅ HTTP search found {len(results)} results")
+                            return results
+                    else:
+                        logger.warning(
+                            f"DuckDuckGo HTTP search returned {resp.status}; "
+                            "falling back to Bing"
+                        )
+            except Exception as e:
+                logger.warning(f"DuckDuckGo HTTP search failed: {e}; trying Bing")
 
-                results.append(
-                    {
-                        "title": title,
-                        "url": url,
-                        "snippet": snippet.get_text(strip=True) if snippet else "",
-                    }
-                )
+            async with session.get(
+                "https://www.bing.com/search",
+                params={"q": query, "setlang": "en"},
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=8),
+            ) as resp:
+                if resp.status != 200:
+                    logger.warning(f"Bing HTTP search failed: {resp.status}")
+                    return []
+                html = await resp.text()
 
-                if len(results) >= max_results:
-                    break
-
-        logger.info(f"✅ HTTP search found {len(results)} results")
+        results = _parse_bing(html)
+        logger.info(f"✅ HTTP search found {len(results)} results via Bing")
         return results
 
     except Exception as e:
