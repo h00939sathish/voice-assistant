@@ -917,7 +917,12 @@ class ComputerUseSkill(BaseSkill):
     async def _browser_command(self, browser: str, action: str, query: str = "") -> str:
         if not IS_WINDOWS:
             from urllib.parse import quote_plus
-            from skills.browser_skill import BrowserSkill, cdp_available, resolve_youtube_video
+
+            from skills.browser_skill import (
+                BrowserSkill,
+                cdp_available,
+                resolve_youtube_video,
+            )
 
             backend = self._backend()
             if action == "play_youtube" and query:
