@@ -45,10 +45,10 @@ the 3050 as an integrated GPU (`compute=0.0`) and drops it.
 - [x] Make LLM timeouts configurable so a slow box is not cut off at 12 s
 - [x] Add `scripts/windows/fix_ollama_perf.ps1` (rebuild model at 4k, update `.env`)
 - [x] Document the HDD move and Defender exclusions
-- [x] Create `jarvis-4b-fast` (4096) and point the Windows `.env` at it, offline from Linux
+- [x] Create `jarvis-4b-fast` (4096) and point the `.env` at it, offline from Linux
 - [x] Verify the new tag with Ollama 0.40.21 against the Windows model store
+- [x] Move the checkout to `C:\Users\h0093\Documents\voice-assistant` (NVMe)
 - [ ] Restart Ollama on Windows and confirm `ollama ps` shows `CONTEXT 4096`
-- [ ] Move the checkout to `C:` (NVMe) if startup speed matters
 
 ## Applied from Linux (offline, 2026-12-10)
 
@@ -60,7 +60,7 @@ boot, so the model tag and `.env` were fixed without booting Windows. No
    else untouched), hashed with SHA-256 and stored as a new blob;
 2. the manifest was copied to `library/jarvis-4b-fast/latest` with the new
    digest and size;
-3. `D:\projects\JARVIS\voice-assistant\.env` was pointed at `jarvis-4b-fast`
+3. the checkout's `.env` was pointed at `jarvis-4b-fast`
    (also the unused `OLLAMA_FAST_MODEL` / `OLLAMA_BIG_MODEL` aliases) and given
    `LLM_CHAT_TIMEOUT=45` / `LLM_TOOL_TIMEOUT=120`.
 
@@ -76,7 +76,7 @@ Only the Ollama restart and the end-to-end Buddy check still need Windows.
 ## Running the PowerShell variant instead
 
 ```powershell
-cd D:\projects\JARVIS\voice-assistant
+cd C:\Users\h0093\Documents\voice-assistant
 git fetch origin feat/glados-personality
 New-Item -ItemType Directory -Force scripts\windows | Out-Null
 git show origin/feat/glados-personality:scripts/windows/fix_ollama_perf.ps1 |
@@ -108,9 +108,11 @@ than speed.
 
 ## Secondary fixes
 
-- **Move the checkout off `D:`.** It is a 5400 rpm HDD; imports and the MCP
-  skill subprocesses pay for it on every start. Recreate `.venv` after moving —
-  virtualenv paths are absolute.
+- **Move the checkout off `D:`** — done, it now lives at
+  `C:\Users\h0093\Documents\voice-assistant`. The repository is a 5400 rpm HDD;
+  imports and the MCP skill subprocesses paid for it on every start. The moved
+  `venv` still works (uv venv, base interpreter on `C:`, no absolute project
+  paths in site-packages), but re-create it if anything looks stale.
 - **Defender exclusions** for the repository and `C:\Users\h0093\.ollama`.
 - **Ollama update.** An installer for v0.40.21 is already downloaded under
   `%LOCALAPPDATA%\Ollama\updates_v2`; newer builds ship an sm_86 CUDA runner.
