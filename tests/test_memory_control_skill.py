@@ -3,12 +3,24 @@ import time
 
 import pytest
 
-from skills.memory_control_skill import MemoryControlSkill
+import skills.memory_control_skill as memory_control_module
+from assistant.long_term_memory import LongTermMemory
+
+
+@pytest.fixture
+def skill(tmp_path, monkeypatch):
+    """Instantiate MemoryControlSkill backed by an isolated temporary database."""
+    db_path = tmp_path / "memory.db"
+    monkeypatch.setattr(
+        memory_control_module,
+        "LongTermMemory",
+        lambda: LongTermMemory(db_path=db_path),
+    )
+    return memory_control_module.MemoryControlSkill()
 
 
 @pytest.mark.asyncio
-async def test_memory_control_store_search_delete_roundtrip():
-    skill = MemoryControlSkill()
+async def test_memory_control_store_search_delete_roundtrip(skill):
     marker = f"pytest-memory-marker-{int(time.time())}"
 
     save_resp = await skill.handle(f"remember that {marker}", {})
@@ -31,8 +43,7 @@ async def test_memory_control_store_search_delete_roundtrip():
 
 
 @pytest.mark.asyncio
-async def test_memory_control_correction_and_forget_query_flow():
-    skill = MemoryControlSkill()
+async def test_memory_control_correction_and_forget_query_flow(skill):
     marker_old = f"favorite color is red {int(time.time())}"
     marker_new = marker_old.replace("red", "blue")
 
@@ -53,3 +64,22 @@ async def test_memory_control_correction_and_forget_query_flow():
 
     search_after_forget = await skill.handle(f"search memory {marker_new}", {})
     assert "couldn't find" in search_after_forget.lower()
+
+
+@pytest.mark.asyncio
+async def test_memory_control_name_declaration_and_recall(skill):
+    unknown_resp = await skill.handle("Do you know what is my name?", {})
+    assert "don't know your name" in unknown_resp.lower()
+
+    save_resp = await skill.handle(
+        "My name is Sadish, please save it and keep telling yourself that my name is Sadish.",
+        {},
+    )
+    assert "sadish" in save_resp.lower()
+
+    recall_resp = await skill.handle("Do you know what is my name?", {})
+    assert "your name is sadish" in recall_resp.lower()
+
+    repeat_resp = await skill.handle("My name is Sadish", {})
+    assert "already know" in repeat_resp.lower()
+    assert "sadish" in repeat_resp.lower()

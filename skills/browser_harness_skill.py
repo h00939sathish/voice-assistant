@@ -4,10 +4,15 @@ Browser Harness Skill - CDP-based browser automation via browser-harness
 
 import asyncio
 import os
+from pathlib import Path
 
 from skills.base_skill import BaseSkill, skill
 
-HARNESS_PATH = r"C:\Users\h0093\.claude\skills\browser-harness"
+HARNESS_PATH = (
+    r"C:\Users\h0093\.claude\skills\browser-harness"
+    if os.name == "nt"
+    else str(Path.home() / ".claude" / "skills" / "browser-harness")
+)
 _HARNESS_ENV = {**os.environ, "BU_CDP_WS": "ws://127.0.0.1:9222"}
 
 

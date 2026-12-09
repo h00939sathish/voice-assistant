@@ -52,7 +52,8 @@ def fake_tools(tmp_path, monkeypatch):
         "hyprctl",
         log_env
         + 'echo "hyprctl $*" >> "$BUDDY_TEST_LOG"\n'
-        + 'if [ "$1" = "clients" ]; then cat "' + str(fixture) + '"; fi\n',
+        + 'if [ "$1" = "clients" ]; then cat "' + str(fixture) + '"; fi\n'
+        + 'if [ "$1" = "activewindow" ]; then printf \'%s\' \'' + json.dumps(CLIENTS[0]) + "'; fi\n",
     )
     _tool(
         bindir,
@@ -186,3 +187,20 @@ def test_open_app_from_desktop_file(tmp_path, monkeypatch):
     assert 'hyprctl dispatch hl.dsp.exec_cmd("firefox")' in _calls(log)
     assert not backend.open_app("hidden")
     assert "hidden" not in backend._app_table()
+
+
+def test_cycle_window_and_browser_alias(fake_tools):
+    backend, log, _ = fake_tools
+
+    active = backend.active_window()
+    assert active is not None
+    assert active.id == "0xabc123"
+
+    cycled = backend.cycle_window()
+    assert cycled is not None
+    assert cycled.id == "0xdef456"
+
+    assert backend.focus_window("browser")
+    calls = _calls(log)
+    assert 'hyprctl dispatch hl.dsp.focus({ window = "address:0xdef456" })' in calls
+    assert 'hyprctl dispatch hl.dsp.focus({ window = "address:0xabc123" })' in calls

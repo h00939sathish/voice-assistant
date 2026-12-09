@@ -53,6 +53,28 @@ def test_authority_gate_infers_contextual_risk_for_multiplexer_tools(tmp_path):
     )
 
 
+def test_authority_gate_keeps_memory_control_low_risk(tmp_path):
+    gate = AuthorityGate(audit_db_path=tmp_path / "authority_audit.db")
+
+    # "save" here is part of a sentence, not a file write; this used to hang
+    # the voice loop on a confirmation that no one could answer.
+    assert (
+        gate.classify_risk(
+            "memory_control",
+            {"command": "My name is Sathish, please save it and remember it."},
+        )
+        == RiskLevel.LOW
+    )
+    assert (
+        gate.classify_risk("memory_control", {"command": "what is my name"})
+        == RiskLevel.LOW
+    )
+    assert (
+        gate.get_action_outcome("memory_control", {"command": "clear memories"})
+        == ActionOutcome.SAFE
+    )
+
+
 def test_authority_gate_classifies_mcp_tool_by_underlying_name(tmp_path):
     gate = AuthorityGate(audit_db_path=tmp_path / "authority_audit.db")
 

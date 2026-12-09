@@ -14,7 +14,15 @@ logger = logging.getLogger(__name__)
 
 @skill(
     name="clipboard",
-    keywords=["clipboard", "copy", "paste", "read clipboard", "what's on my clipboard"],
+    keywords=[
+        "clipboard",
+        "copy to clipboard",
+        "copy that",
+        "copy this",
+        "paste",
+        "read clipboard",
+        "what's on my clipboard",
+    ],
     description="Read, copy, and paste system clipboard content",
     priority=4,
 )

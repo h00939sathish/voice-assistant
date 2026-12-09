@@ -24,6 +24,19 @@ logger = logging.getLogger("buddy.skill_router")
 # Thread pool for parallel skill imports
 _import_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="skill_import")
 
+# Identity turns must reach the memory skill even when the sentence contains
+# "and" (e.g. "My name is Sadish, please save it and keep telling yourself").
+_NAME_TURN_MARKERS = (
+    "my name is",
+    "my name's",
+    "what is my name",
+    "what's my name",
+    "who am i",
+    "do you know my name",
+    "do you remember my name",
+    "remember my name",
+)
+
 
 class SkillRouter:
     """
@@ -127,8 +140,19 @@ class SkillRouter:
         Returns: Response string or SkillResponse if skill handled, None if should use LLM Router.
         """
         # Phase 1: Fast keyword matching for SIMPLE intents ONLY.
+        if self._is_single_browser_intent("browser", text):
+            print("   ⚡ Fast-path match: browser")
+            return await self._execute_skill("browser", text, context)
+
         matched_name = SkillsRegistry.match_skill(text)
         if matched_name:
+            lowered = (text or "").lower()
+            if matched_name.name == "memory_control" and any(
+                marker in lowered for marker in _NAME_TURN_MARKERS
+            ):
+                print("   ⚡ Fast-path match: memory_control")
+                return await self._execute_skill(matched_name.name, text, context)
+
             # Check if this is a compound sentence that needs the LLM to orchestrate
             is_compound = self._is_compound(text)
             priority = self._coerce_priority(getattr(matched_name, "priority", 0))
@@ -171,10 +195,70 @@ class SkillRouter:
             return True
         return any(word in lowered.split() for word in ["and", "then", "also", "plus"])
 
+    @staticmethod
+    def _is_single_browser_intent(skill_name: str, text: str) -> bool:
+        if skill_name not in {"browser", "computer_use"}:
+            return False
+        lowered = (text or "").lower()
+        has_browser_or_yt = any(
+            kw in lowered for kw in ("youtube", "chrome", "brave", "browser")
+        )
+        if not has_browser_or_yt:
+            return False
+        if skill_name == "browser" and any(
+            marker in lowered
+            for marker in (
+                "switch to",
+                "focus on",
+                "go to my ",
+                "go to the ",
+                "window",
+                "windows",
+                "close tab",
+                "close my current tab",
+                "close current tab",
+                "next tab",
+                "previous tab",
+                "switch tab",
+                "brave tab",
+                "chrome tab",
+            )
+        ):
+            return False
+        other_domains = (
+            "weather", "cpu", "ram", "battery", "email", "calendar",
+            "reminder", "news", "timer", "alarm", "file", "discord", "whatsapp",
+        )
+        if any(d in lowered for d in other_domains):
+            return False
+        if skill_name == "browser":
+            from skills.browser_skill import BrowserSkill
+
+            return bool(BrowserSkill._normalize_command(text).get("tool_name"))
+        return True
+
+    def _can_fast_path(self, skill_name: str, text: str) -> bool:
+        """Avoid fast-pathing when the matched skill cannot parse the utterance."""
+        if skill_name == "browser":
+            from skills.browser_skill import BrowserSkill
+
+            return bool(BrowserSkill._normalize_command(text).get("tool_name"))
+        if skill_name == "computer_use":
+            from skills.computer_use_skill import ComputerUseSkill
+
+            classifier = getattr(self, "_computer_use_classifier", None)
+            if classifier is None:
+                classifier = ComputerUseSkill()
+                self._computer_use_classifier = classifier
+            return classifier._classify_intent(text) is not None
+        return True
+
     def _should_route_direct(
         self, skill_name: str, priority: int, text: str, is_compound: bool
     ) -> bool:
-        if is_compound:
+        if not self._can_fast_path(skill_name, text):
+            return False
+        if is_compound and not self._is_single_browser_intent(skill_name, text):
             return False
         if priority >= 8:
             return True

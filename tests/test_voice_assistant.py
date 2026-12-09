@@ -3,6 +3,7 @@ Integration tests for the VoiceAssistant pipeline.
 """
 
 import asyncio
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -130,8 +131,7 @@ def test_strip_wake_phrase_drops_leading_wake_words():
 
     assert assistant._strip_wake_phrase("Hey Jarvis, open foot") == "open foot"
     assert (
-        assistant._strip_wake_phrase("Okay Buddy: what time is it")
-        == "what time is it"
+        assistant._strip_wake_phrase("Okay Buddy: what time is it") == "what time is it"
     )
     assert assistant._strip_wake_phrase("open foot") == "open foot"
     # A bare wake phrase must not become an empty command.
@@ -160,3 +160,50 @@ def test_in_session_voice_uses_relaxed_confidence_threshold():
 
     assistant._in_session = True
     assert assistant._confidence_threshold() == MIN_COMMAND_CONFIDENCE_IN_SESSION
+
+
+@pytest.mark.asyncio
+async def test_proactive_suggestion_opens_a_listening_window():
+    assistant = _bare_assistant()
+    assistant._transition(AssistantState.IDLE)
+    assistant._wake_word_enabled = False
+    engine = MagicMock()
+    engine.check_triggers.return_value = "Your battery is low."
+    engine.settings = {"LISTEN_AFTER_SUGGESTION": True}
+    assistant.proactive_engine = engine
+
+    await assistant._process_state()
+
+    assert assistant.state == AssistantState.LISTENING
+    assert assistant._proactive_listen_deadline is not None
+    assert assistant.tts.speak_streaming.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_proactive_listen_window_returns_to_idle_on_silence():
+    assistant = _bare_assistant()
+    assistant._transition(AssistantState.IDLE)
+    assistant._transition(AssistantState.LISTENING)
+    assistant._proactive_listen_deadline = time.time() - 1
+    assistant.stt.listen_with_vad.return_value = None
+
+    await assistant._process_state()
+
+    assert assistant.state == AssistantState.IDLE
+    assert assistant._proactive_listen_deadline is None
+
+
+@pytest.mark.asyncio
+async def test_hands_free_wake_word_starts_active_session():
+    assistant = _bare_assistant()
+    assistant._transition(AssistantState.IDLE)
+    assistant._wake_word_enabled = True
+    assistant.audio.is_recording = True
+    assistant.audio.get_audio_chunk.return_value = b"\x00" * 2560
+    assistant.wake_detector = MagicMock()
+    assistant.wake_detector.process_audio.return_value = True
+
+    await assistant._process_state()
+
+    assert assistant._in_session is True
+    assert assistant.state == AssistantState.LISTENING

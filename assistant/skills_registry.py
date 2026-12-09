@@ -109,7 +109,7 @@ class SkillsRegistry:
         """
         Find matching skill based on keywords.
         Uses word-boundary matching to prevent false positives (e.g. 'wind' matching 'window').
-        Returns the best match using priority first, then keyword specificity.
+        Returns the best match using exact command, priority, then keyword specificity.
         """
         import re
 
@@ -135,13 +135,15 @@ class SkillsRegistry:
                 if not matched:
                     continue
 
-                # Prefer higher-priority skills, then longer / more specific keywords.
+                # Exact commands win first. After that, a domain skill's
+                # priority must outrank a generic search verb: "look up my
+                # calendar" belongs to calendar, not to web search.
                 keyword_words = len(keyword.split())
                 keyword_len = len(keyword)
                 exact_query_match = 1 if keyword == text_lower.strip() else 0
                 match_score = (
-                    metadata.priority,
                     exact_query_match,
+                    metadata.priority,
                     keyword_words,
                     keyword_len,
                 )

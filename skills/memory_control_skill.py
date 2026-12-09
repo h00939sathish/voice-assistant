@@ -21,6 +21,15 @@ from skills.base_skill import BaseSkill, skill
         "forget memory",
         "delete memory",
         "clear memories",
+        # Identity turns. Kept narrow so ordinary conversation is not hijacked.
+        "my name is",
+        "my name's",
+        "what is my name",
+        "what's my name",
+        "who am i",
+        "do you know my name",
+        "do you remember my name",
+        "remember my name",
     ],
     description="Manage long-term memory: list, search, add, delete, and clear with confirmations",
     priority=9,
@@ -29,6 +38,44 @@ class MemoryControlSkill(BaseSkill):
     """User-facing memory management commands for long-term memory."""
 
     CONFIRM_TIMEOUT_SECONDS = 60
+
+    _NAME_DECL_RE = re.compile(
+        r"\b(?:my name is|my name's|call me|i go by)\s+"
+        r"([A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z][A-Za-z'’\-]*){0,2})",
+        re.IGNORECASE,
+    )
+    _NAME_QUERY_RE = re.compile(
+        r"\b(?:what(?:'s| is) my name|who am i|"
+        r"do you (?:know|remember) my name|tell me my name|say my name)\b",
+        re.IGNORECASE,
+    )
+    _NAME_STOPWORDS = {
+        "and",
+        "but",
+        "call",
+        "dont",
+        "don't",
+        "i",
+        "i'm",
+        "im",
+        "is",
+        "it",
+        "keep",
+        "my",
+        "name",
+        "ok",
+        "okay",
+        "please",
+        "remember",
+        "save",
+        "sir",
+        "so",
+        "tell",
+        "that",
+        "this",
+        "when",
+        "whenever",
+    }
 
     def __init__(self):
         super().__init__()
@@ -47,6 +94,10 @@ class MemoryControlSkill(BaseSkill):
         confirmation = self._handle_confirmation(text_lower)
         if confirmation:
             return confirmation
+
+        name_response = self._handle_name_turn(text)
+        if name_response:
+            return name_response
 
         if self._is_stats_request(text_lower):
             return self._memory_stats()
@@ -79,6 +130,74 @@ class MemoryControlSkill(BaseSkill):
             "'search memory <query>', 'remember that <fact>', "
             "'forget memory <id>', or 'clear memories'."
         )
+
+    def _handle_name_turn(self, text: str) -> str | None:
+        """Answer identity questions and persist explicit name declarations.
+
+        This is deliberately deterministic: the model previously routed
+        "what is my name" to web search, and small models often forget to call
+        the memory tool when the user says "my name is ...".
+        """
+        declaration = self._NAME_DECL_RE.search(text)
+        if declaration:
+            name = self._clean_name(declaration.group(1))
+            if name:
+                existing = self._find_stored_name()
+                if existing and existing.lower() == name.lower():
+                    return f"I already know that. You're {name}."
+                memory_id = self.memory.remember_this(
+                    f"User's name is {name}", category="profile"
+                )
+                if memory_id < 0:
+                    return "I couldn't save your name due to a storage error."
+                return f"Got it. I'll remember that your name is {name}."
+
+        if self._NAME_QUERY_RE.search(text):
+            name = self._find_stored_name()
+            if name:
+                return f"Your name is {name}."
+            return (
+                "I don't know your name yet. Say 'my name is ...' "
+                "and I'll remember it."
+            )
+
+        return None
+
+    def _clean_name(self, raw: str) -> str | None:
+        tokens: list[str] = []
+        for token in raw.replace(",", " ").split():
+            cleaned = token.strip(" .,!?;:\"'()[]{}")
+            if not cleaned:
+                continue
+            if cleaned.lower() in self._NAME_STOPWORDS:
+                break
+            tokens.append(cleaned)
+            if len(tokens) >= 3:
+                break
+
+        if not tokens:
+            return None
+        if len(tokens) == 1 and len(tokens[0]) < 2:
+            return None
+        if all(token.islower() for token in tokens):
+            tokens = [token.capitalize() for token in tokens]
+        return " ".join(tokens)
+
+    def _find_stored_name(self) -> str | None:
+        try:
+            memories = self.memory.get_all_by_category("profile")
+        except Exception:
+            return None
+
+        for memory in memories:
+            match = re.search(
+                r"\buser'?s name is\s+(.+?)\s*$", memory.content, re.IGNORECASE
+            )
+            if match and float(memory.confidence or 0) >= 0.5:
+                name = match.group(1).strip().rstrip(".")
+                if name:
+                    return name
+        return None
 
     def _is_stats_request(self, text_lower: str) -> bool:
         return any(

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import AsyncGenerator
 
 import aiohttp
@@ -28,6 +29,11 @@ from config import (
     TTS_USE_OFFLINE,
     TTS_VOICE,
 )
+
+# Safety valve for the streaming player, not a playback deadline: mpv exits
+# on its own at EOF.  Killing it earlier truncates whatever audio is still
+# buffered, which matters because edge-tts synthesizes faster than realtime.
+_MAX_PLAYBACK_WAIT_SECONDS = 120.0
 
 
 class TextToSpeech(ITTSProvider):
@@ -405,13 +411,14 @@ class TextToSpeech(ITTSProvider):
                 return
 
             # Start player process reading from stdin
-            self._player_process = subprocess.Popen(
+            player = subprocess.Popen(
                 args,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 shell=False,
             )
+            self._player_process = player
 
             # Pipe chunks to player
             try:
@@ -419,20 +426,33 @@ class TextToSpeech(ITTSProvider):
                     if self._stop_event.is_set():
                         logger.info("   🛑 TTS streaming interrupted!")
                         break
-                    if chunk and self._player_process.poll() is None:
-                        self._player_process.stdin.write(chunk)
-                        self._player_process.stdin.flush()
+                    if chunk and player.poll() is None:
+                        player.stdin.write(chunk)
+                        player.stdin.flush()
             except BrokenPipeError:
                 pass  # Player closed
             finally:
-                if self._player_process and self._player_process.poll() is None:
-                    if self._player_process.stdin:
-                        self._player_process.stdin.close()
-                    # Wait briefly, kill if stuck
-                    try:
-                        self._player_process.wait(timeout=1.0)
-                    except subprocess.TimeoutExpired:
-                        self._player_process.kill()
+                if player.poll() is None:
+                    if player.stdin:
+                        player.stdin.close()
+                    if self._stop_event.is_set():
+                        player.kill()
+                    else:
+                        # Let the player drain the audio already buffered in
+                        # its stdin.  A short fixed timeout here (formerly 1s)
+                        # cut every answer longer than the synthesis window,
+                        # because edge-tts runs faster than realtime.  Poll
+                        # instead of blocking so barge-in (tts.stop() from the
+                        # interruption thread) still works.
+                        deadline = time.monotonic() + _MAX_PLAYBACK_WAIT_SECONDS
+                        while player.poll() is None and time.monotonic() < deadline:
+                            await asyncio.sleep(0.05)
+                        if player.poll() is None:
+                            logger.warning(
+                                "   ⚠️ TTS player did not finish in %.0fs; stopping it",
+                                _MAX_PLAYBACK_WAIT_SECONDS,
+                            )
+                            player.kill()
                 self._player_process = None
 
         except Exception as e:

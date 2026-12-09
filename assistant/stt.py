@@ -5,6 +5,7 @@ Speech-to-Text using faster-whisper with Silero VAD
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import gc
 import logging
 import os
@@ -60,14 +61,30 @@ class SpeechToText(ISTTProvider):
 
             logger.info("🔄 Loading STT models...")
 
-            # 1. Load faster-whisper
+            # 1. Load faster-whisper. Prefer the local HuggingFace cache: the
+            # default path does an online revision check, which hangs startup
+            # whenever the Hub is unreachable even though the model is cached.
             try:
-                self.whisper_model = WhisperModel(
-                    WHISPER_MODEL,
-                    device=WHISPER_DEVICE,
-                    compute_type=WHISPER_COMPUTE_TYPE,
+                try:
+                    self.whisper_model = WhisperModel(
+                        WHISPER_MODEL,
+                        device=WHISPER_DEVICE,
+                        compute_type=WHISPER_COMPUTE_TYPE,
+                        local_files_only=True,
+                    )
+                except Exception as local_error:
+                    logger.info(
+                        f"   ⚠️ Cached Whisper model unavailable ({local_error}); "
+                        "downloading..."
+                    )
+                    self.whisper_model = WhisperModel(
+                        WHISPER_MODEL,
+                        device=WHISPER_DEVICE,
+                        compute_type=WHISPER_COMPUTE_TYPE,
+                    )
+                logger.info(
+                    f"   ✅ Whisper model: {WHISPER_MODEL} ({WHISPER_DEVICE.upper()})"
                 )
-                logger.info(f"   ✅ Whisper model: {WHISPER_MODEL} ({WHISPER_DEVICE.upper()})")
             except Exception as e:
                 logger.error(f"   ❌ Whisper load failed: {e}")
 
@@ -187,43 +204,49 @@ class SpeechToText(ISTTProvider):
 
         logger.info("👂 Listening... (speak now)")
 
-        while time.time() - start_time < max_duration:
-            chunk = audio_manager.get_audio_chunk(timeout=0.1)
-            if chunk is None:
-                continue
+        hold = (
+            audio_manager.hold_device()
+            if hasattr(audio_manager, "hold_device")
+            else contextlib.nullcontext()
+        )
+        with hold:
+            while time.time() - start_time < max_duration:
+                chunk = audio_manager.get_audio_chunk(timeout=0.1)
+                if chunk is None:
+                    continue
 
-            self._audio_buffer.append(chunk)
-            speech_prob = self._check_speech(chunk)
+                self._audio_buffer.append(chunk)
+                speech_prob = self._check_speech(chunk)
 
-            # Calculate raw RMS energy for visualizer
-            try:
-                audio_int16 = np.frombuffer(chunk, dtype=np.int16)
-                rms = np.sqrt(np.mean(audio_int16.astype(np.float64) ** 2))
-                # Normalize: silence is usually ~50-100, normal speech is ~1000-3000
-                visual_level = min(1.0, max(0.0, (rms - 100) / 2900.0))
-            except Exception:
-                visual_level = 0.0
-
-            # Send audio level to callback for visualization
-            if audio_level_callback:
+                # Calculate raw RMS energy for visualizer
                 try:
-                    audio_level_callback(visual_level)
+                    audio_int16 = np.frombuffer(chunk, dtype=np.int16)
+                    rms = np.sqrt(np.mean(audio_int16.astype(np.float64) ** 2))
+                    # Normalize: silence is usually ~50-100, normal speech is ~1000-3000
+                    visual_level = min(1.0, max(0.0, (rms - 100) / 2900.0))
                 except Exception:
-                    # Don't let visualization errors break audio capture
-                    pass
+                    visual_level = 0.0
 
-            if speech_prob > VAD_THRESHOLD:
-                speech_samples += 1
-                silence_samples = 0
-                if speech_samples >= min_speech_threshold:
-                    has_speech = True
-            else:
-                if has_speech:
-                    silence_samples += 1
-                    # Check if we've had enough silence to stop
-                    if silence_samples >= silence_threshold:
-                        logger.info("   🔇 Silence detected, processing...")
-                        break
+                # Send audio level to callback for visualization
+                if audio_level_callback:
+                    try:
+                        audio_level_callback(visual_level)
+                    except Exception:
+                        # Don't let visualization errors break audio capture
+                        pass
+
+                if speech_prob > VAD_THRESHOLD:
+                    speech_samples += 1
+                    silence_samples = 0
+                    if speech_samples >= min_speech_threshold:
+                        has_speech = True
+                else:
+                    if has_speech:
+                        silence_samples += 1
+                        # Check if we've had enough silence to stop
+                        if silence_samples >= silence_threshold:
+                            logger.info("   🔇 Silence detected, processing...")
+                            break
 
         if not has_speech:
             logger.warning("   ⚠️ No speech detected")

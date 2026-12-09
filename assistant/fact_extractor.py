@@ -125,6 +125,7 @@ class FactExtractor:
             raw_response = await self._get_fast_completion(prompt)
 
             if not raw_response:
+                print("   [!] Fact extraction returned empty response")
                 return
 
             try:
@@ -160,7 +161,10 @@ class FactExtractor:
                         # never as system turns in chat history: strict chat
                         # templates (Qwen) reject a system message that is not
                         # the very first one.
-                        self.memory.add_fact(content, category)
+                        # Conversation memory is optional (tests and headless
+                        # runs may only carry long-term memory).
+                        if self.memory:
+                            self.memory.add_fact(content, category)
 
                         if self.ltm:
                             self.ltm.store(
@@ -190,8 +194,8 @@ class FactExtractor:
                                 confidence=confidence,
                             )
 
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as e:
+                print(f"   [!] Fact extraction returned invalid JSON: {e}")
 
         except Exception as e:
             print(f"   [!] Fact extraction error: {e}")
@@ -210,6 +214,8 @@ class FactExtractor:
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "keep_alive": OLLAMA_KEEP_ALIVE,
+            "format": "json",
+            "options": {"temperature": 0},
         }
         if OLLAMA_DISABLE_THINKING:
             kwargs["think"] = False
@@ -217,5 +223,6 @@ class FactExtractor:
         try:
             response = await ollama.AsyncClient(timeout=60.0).chat(**kwargs)
             return response["message"]["content"]
-        except Exception:
+        except Exception as e:
+            print(f"   [!] Fact extraction LLM error: {e}")
             return None

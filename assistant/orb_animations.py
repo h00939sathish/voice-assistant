@@ -1,5 +1,6 @@
 """
-Orb Animations - Animation definitions and updates for the orb overlay.
+Orb Animations - State visuals, animation timelines, particle bursts, and
+screen-clamped panel layout helpers for Buddy's floating orb overlay.
 """
 
 import math
@@ -22,24 +23,81 @@ class OrbState(Enum):
 
 STATE_COLORS = {
     OrbState.HIDDEN: (0, 0, 0, 0),
-    OrbState.IDLE: (100, 100, 100, 180),
-    OrbState.WAKE: (180, 100, 255, 230),
-    OrbState.LISTENING: (74, 144, 217, 220),
-    OrbState.PROCESSING: (255, 193, 7, 220),
-    OrbState.SPEAKING: (0, 200, 180, 220),
-    OrbState.SUCCESS: (52, 199, 138, 230),
-    OrbState.ERROR: (240, 80, 80, 230),
+    OrbState.IDLE: (110, 124, 148, 200),
+    OrbState.WAKE: (168, 85, 247, 235),
+    OrbState.LISTENING: (56, 189, 248, 235),
+    OrbState.PROCESSING: (245, 158, 11, 235),
+    OrbState.SPEAKING: (16, 185, 129, 235),
+    OrbState.SUCCESS: (34, 197, 94, 235),
+    OrbState.ERROR: (239, 68, 68, 235),
+}
+
+STATE_LABELS = {
+    OrbState.HIDDEN: "",
+    OrbState.IDLE: "READY",
+    OrbState.WAKE: "WAKE",
+    OrbState.LISTENING: "LISTENING",
+    OrbState.PROCESSING: "THINKING",
+    OrbState.SPEAKING: "SPEAKING",
+    OrbState.SUCCESS: "DONE",
+    OrbState.ERROR: "ERROR",
 }
 
 STATE_ANIM_SPEEDS = {
-    OrbState.IDLE: 0.05,
+    OrbState.IDLE: 0.045,
     OrbState.WAKE: 0.18,
-    OrbState.LISTENING: 0.15,
-    OrbState.PROCESSING: 0.20,
-    OrbState.SPEAKING: 0.10,
-    OrbState.SUCCESS: 0.25,
-    OrbState.ERROR: 0.30,
+    OrbState.LISTENING: 0.14,
+    OrbState.PROCESSING: 0.22,
+    OrbState.SPEAKING: 0.12,
+    OrbState.SUCCESS: 0.24,
+    OrbState.ERROR: 0.32,
 }
+
+
+def compute_anchored_panel_geometry(
+    orb_x: int,
+    orb_y: int,
+    orb_width: int,
+    orb_height: int,
+    panel_width: int,
+    panel_height: int,
+    screen_rect: tuple[int, int, int, int],
+    placement: str = "vertical",
+    gap: int = 12,
+    margin: int = 12,
+) -> tuple[int, int]:
+    """Compute a screen-clamped (x, y) anchor for a panel adjacent to the orb.
+
+    - ``placement == "vertical"``: places the panel above the orb when the orb
+      is in the lower half of the screen, or below it when in the upper half.
+    - ``placement == "horizontal"``: places the panel to the left of the orb
+      when the orb is on the right half of the screen, or to the right when on
+      the left half.
+    """
+    sx, sy, sw, sh = screen_rect
+    orb_cx = orb_x + orb_width // 2
+    orb_cy = orb_y + orb_height // 2
+    screen_cx = sx + sw // 2
+    screen_cy = sy + sh // 2
+
+    if placement == "horizontal":
+        if orb_cx >= screen_cx:
+            x = orb_x - panel_width - gap
+        else:
+            x = orb_x + orb_width + gap
+        y = orb_y + orb_height - panel_height
+    else:
+        x = orb_cx - panel_width // 2
+        if orb_cy >= screen_cy:
+            y = orb_y - panel_height - gap
+        else:
+            y = orb_y + orb_height + gap
+
+    max_x = max(sx + margin, sx + sw - panel_width - margin)
+    max_y = max(sy + margin, sy + sh - panel_height - margin)
+    clamped_x = max(sx + margin, min(x, max_x))
+    clamped_y = max(sy + margin, min(y, max_y))
+    return clamped_x, clamped_y
 
 
 class Particle:
@@ -135,6 +193,7 @@ class ParticleSystem:
 class OrbAnimations:
     def __init__(self):
         self._animation_phase = 0.0
+        self._orbit_angle = 0.0
         self._pulse = 0.0
         self._audio_level = 0.0
         self._smooth_audio_level = 0.0
@@ -145,7 +204,10 @@ class OrbAnimations:
         speed = STATE_ANIM_SPEEDS.get(state, 0.08)
         self._animation_phase += speed
         if self._animation_phase > 2 * math.pi:
-            self._animation_phase = 0
+            self._animation_phase -= 2 * math.pi
+
+        orbit_speed = 4.2 if state == OrbState.PROCESSING else (2.2 if state == OrbState.WAKE else 1.1)
+        self._orbit_angle = (self._orbit_angle + orbit_speed * max(0.001, dt)) % (2 * math.pi)
 
         self._audio_level = max(0.0, min(1.0, audio_level))
         diff = self._audio_level - self._smooth_audio_level
@@ -193,6 +255,14 @@ class OrbAnimations:
     @property
     def pulse(self) -> float:
         return self._pulse
+
+    @property
+    def orbit_angle(self) -> float:
+        return self._orbit_angle
+
+    @property
+    def animation_phase(self) -> float:
+        return self._animation_phase
 
     @property
     def smooth_audio_level(self) -> float:

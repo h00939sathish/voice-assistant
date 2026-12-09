@@ -68,7 +68,7 @@ WAKE_WORD_CONSECUTIVE_HITS=2
 WAKE_WORD_COOLDOWN_MS=2000
 WAKE_WORD_LOG_SCORES=false
 WAKE_WORD_SCORE_LOG_INTERVAL_MS=1000
-AUDIO_INPUT_DEVICE=auto  # follows Windows default, or pin by index/name like Airdopes
+AUDIO_INPUT_DEVICE=auto  # follows the system default mic, or pin one by index/name/pipewire:<source>
 
 # VAD (0.3-0.9, higher = less sensitive to background noise)
 VAD_THRESHOLD=0.6
@@ -87,7 +87,7 @@ PERSONALITY_STATE_PATH=~/.local/state/buddy/personality.json
 
 | Variable | Default | Range | Description |
 |----------|---------|-------|-------------|
-| `AUDIO_INPUT_DEVICE` | auto | auto/index/name | Follows Windows default while running, or pins a specific mic |
+| `AUDIO_INPUT_DEVICE` | auto | auto/index/name/pipewire:&lt;source&gt; | Follows the active system mic while running; on Linux this tracks PipeWire's default source and reopens within ~2 s |
 | `WAKE_WORD_STARTUP_ENABLED` | false | true/false | Starts continuous wake-word mode instead of push-to-talk |
 | `WAKE_WORD_THRESHOLD` | 0.5 | 0.3-0.7 | Higher = fewer false wake-ups |
 | `WAKE_WORD_CONSECUTIVE_HITS` | 2 | 1-3 | Consecutive detections required |
