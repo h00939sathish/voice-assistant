@@ -283,9 +283,12 @@ class VoiceAssistant:
         return stripped or text.strip()
 
     def _apply_aliases(self, text: str) -> str:
-        lower_text = text.lower().strip()
+        # Only rewrite the utterance when it *is* the alias. Rewriting any
+        # sentence that merely contains it ("remind me to sleep at 1:30")
+        # used to discard the time and message before the skill saw them.
+        normalized = text.lower().strip().rstrip(" .!?,")
         for alias, command in self.COMMAND_ALIASES.items():
-            if alias in lower_text:
+            if normalized == alias:
                 logger.debug(f"Applied alias: '{alias}' -> '{command}'")
                 return command
         return text

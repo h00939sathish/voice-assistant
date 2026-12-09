@@ -19,6 +19,14 @@ def test_browser_skill_normalizes_plain_browser_open():
 
     assert BrowserSkill._normalize_command("open chrome")["tool_name"] == "browser_open"
     assert BrowserSkill._normalize_command("open brave")["tool_name"] == "browser_open"
+    assert (
+        BrowserSkill._normalize_command("Open Brave Browser")["tool_name"]
+        == "browser_open"
+    )
+    assert (
+        BrowserSkill._normalize_command("open the chrome browser")["tool_name"]
+        == "browser_open"
+    )
 
 
 def test_computer_use_classifies_youtube_play_before_launch():

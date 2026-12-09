@@ -5,6 +5,7 @@ Runs as an MCP-isolated subprocess to keep aiohttp/requests out of the main proc
 
 import asyncio
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -36,9 +37,18 @@ class GoogleSearchSkill(BaseSkill):
         "google",
     )
 
+    _LEADING_FILLER_RE = re.compile(
+        r"^(?:(?:hey|ok|okay|please|buddy|can you|could you|would you|will you|"
+        r"do you mind|kindly)[,\s]+)+",
+        re.IGNORECASE,
+    )
+
     @classmethod
     def _clean_query(cls, query: str) -> str:
         search_term = (query or "").strip()
+        # Strip conversational lead-ins before command prefixes so
+        # "can you search for cats" becomes "cats", not a sentence search.
+        search_term = cls._LEADING_FILLER_RE.sub("", search_term).strip()
         lowered = search_term.lower()
         # Longest prefix first: "google search cats" must not become
         # "search cats" after stripping the bare "google".

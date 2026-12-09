@@ -127,6 +127,8 @@ def test_google_search_strips_longest_command_prefix():
         "search for cats": "cats",
         "look up cats": "cats",
         "google cats": "cats",
+        "can you search for any suge?": "any suge?",
+        "hey buddy, please google for cats": "cats",
     }
     for raw, expected in cases.items():
         assert GoogleSearchSkill._clean_query(raw) == expected

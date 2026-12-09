@@ -15,6 +15,17 @@ from assistant.state_machine import AssistantState
 from main import VoiceAssistant
 
 
+def test_aliases_only_rewrite_exact_commands():
+    assistant = VoiceAssistant.__new__(VoiceAssistant)
+
+    assert assistant._apply_aliases("remind me") == "create reminder"
+    assert (
+        assistant._apply_aliases("Remind me to go to sleep at 1.30pm")
+        == "Remind me to go to sleep at 1.30pm"
+    )
+    assert assistant._apply_aliases("what time is the meeting") == "what time is the meeting"
+
+
 def test_voice_assistant_creates_default_memory_when_not_injected():
     audio = MagicMock(spec=IAudioManager)
     stt = MagicMock(spec=ISTTProvider)

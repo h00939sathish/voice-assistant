@@ -427,6 +427,48 @@ class ReminderSkill(BaseSkill):
                 pass
         return f"Cancelled reminder: '{msg}'."
 
+    @staticmethod
+    def _parse_absolute_time(text: str, now: datetime | None = None) -> datetime | None:
+        """Parse "at 1:30", "at 1.30pm", "at 130" into the next matching time.
+
+        Dictated times often arrive as "1.30" (Whisper) or "130" (no separator),
+        so all three forms are accepted. Without am/pm the next occurrence wins.
+        """
+        now = now or datetime.now()
+        lowered = text.lower()
+
+        match = re.search(r"\bat\s+(\d{3,4})\s*(am|pm)?\b", lowered)
+        if match:
+            raw = match.group(1)
+            hour = int(raw[:-2])
+            minute = int(raw[-2:])
+            meridiem = match.group(2)
+        else:
+            match = re.search(
+                r"\bat\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\b", lowered
+            )
+            if not match:
+                return None
+            hour = int(match.group(1))
+            minute = int(match.group(2) or 0)
+            meridiem = match.group(3)
+
+        if minute > 59:
+            return None
+
+        if meridiem:
+            if meridiem.startswith("p") and hour < 12:
+                hour += 12
+            elif meridiem.startswith("a") and hour == 12:
+                hour = 0
+        if hour > 23:
+            return None
+
+        candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if candidate <= now:
+            candidate += timedelta(days=1)
+        return candidate
+
     async def _create_reminder(self, original_text: str, text: str) -> str:
         """Parse time expression and create a new reminder."""
         wants_calendar_sync = self._wants_calendar_sync(text)
@@ -435,16 +477,9 @@ class ReminderSkill(BaseSkill):
         cron_expr: str | None = None
         if "every day" in text or "daily" in text:
             cron_expr = "0 9 * * *"  # default 9am
-            m_time = re.search(r"at\s+(\d+)(?::(\d+))?\s*(am|pm)?", text)
-            if m_time:
-                h = int(m_time.group(1))
-                mins = int(m_time.group(2) or 0)
-                ampm = m_time.group(3)
-                if ampm == "pm" and h < 12:
-                    h += 12
-                if ampm == "am" and h == 12:
-                    h = 0
-                cron_expr = f"{mins} {h} * * *"
+            absolute = self._parse_absolute_time(text)
+            if absolute is not None:
+                cron_expr = f"{absolute.minute} {absolute.hour} * * *"
 
         # --- Duration (in X minutes / hours / seconds) ---
         duration = 0
@@ -547,6 +582,34 @@ class ReminderSkill(BaseSkill):
                     else f" Calendar sync skipped ({sync_msg})."
                 )
             return f"Reminder set! I'll remind you to {message} in {human} (at {time_str}).{calendar_note}"
+
+        absolute_time = self._parse_absolute_time(original_text)
+        if absolute_time is not None:
+            with self._get_connection() as conn:
+                conn.execute(
+                    "INSERT INTO reminders (id, message, trigger_time) VALUES (?, ?, ?)",
+                    (cid, message, absolute_time.isoformat()),
+                )
+            if self._scheduler:
+                self._scheduler.schedule_once(
+                    cid, absolute_time, lambda: self._trigger_alert(message, cid)
+                )
+            calendar_note = ""
+            if wants_calendar_sync:
+                ok, sync_msg = await asyncio.to_thread(
+                    self._calendar_create_event_sync,
+                    message,
+                    absolute_time,
+                    self._calendar_default_duration,
+                    False,
+                )
+                calendar_note = (
+                    " Added to Google Calendar."
+                    if ok
+                    else f" Calendar sync skipped ({sync_msg})."
+                )
+            time_str = absolute_time.strftime("%I:%M %p")
+            return f"Reminder set! I'll remind you to {message} at {time_str}.{calendar_note}"
 
         return (
             "I didn't quite catch the time. Try:\n"

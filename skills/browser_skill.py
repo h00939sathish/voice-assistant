@@ -212,7 +212,22 @@ class BrowserSkill(BaseSkill):
             query = text[len("search ") :].strip(" .")
             return {"tool_name": "browser_search", "query": query}
 
-        if lower in {"open chrome", "open brave", "open browser", "launch chrome", "launch brave"}:
+        if lower in {
+            "open chrome",
+            "open brave",
+            "open browser",
+            "open the browser",
+            "open brave browser",
+            "open chrome browser",
+            "open chromium",
+            "launch chrome",
+            "launch brave",
+            "launch browser",
+            "launch brave browser",
+            "launch chrome browser",
+            "start brave",
+            "start chrome",
+        }:
             return {"tool_name": "browser_open"}
 
         if lower.startswith("open "):
@@ -225,6 +240,18 @@ class BrowserSkill(BaseSkill):
                     lower.index(" and search for ") + len(" and search for ") :
                 ].strip(" .")
                 return {"tool_name": "browser_search", "query": target}
+            normalized_target = target.lower().strip(" .")
+            if normalized_target.startswith("the "):
+                normalized_target = normalized_target[4:]
+            if normalized_target in {
+                "brave",
+                "chrome",
+                "chromium",
+                "browser",
+                "brave browser",
+                "chrome browser",
+            }:
+                return {"tool_name": "browser_open"}
             if "." in target or "http" in target or "www" in target:
                 return {"tool_name": "browser_navigate", "url": target}
             return {"tool_name": "browser_search", "query": target}
