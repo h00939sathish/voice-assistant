@@ -9,6 +9,7 @@ have been extracted to separate modules:
 
 import asyncio
 import json
+import os
 import re
 import time
 from collections.abc import Callable
@@ -38,6 +39,22 @@ from config import (
     DYNAMIC_TOOL_DISCOVERY_TOP_K,
     LLM_PRIORITY_MODE,
 )
+
+
+def _timeout_from_env(name: str, default: float) -> float:
+    """Read a positive timeout in seconds from the environment.
+
+    Slow machines (Windows laptops with a partially offloaded model) need more
+    than the default 12 s, but a bad value must never disable the guard.
+    """
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
 
 
 class LLMRouter(ILLMProvider):
@@ -170,8 +187,8 @@ class LLMRouter(ILLMProvider):
         "website",
     }
 
-    _CHAT_TIMEOUT = 12.0
-    _TOOL_TIMEOUT = 40.0
+    _CHAT_TIMEOUT = _timeout_from_env("LLM_CHAT_TIMEOUT", 12.0)
+    _TOOL_TIMEOUT = _timeout_from_env("LLM_TOOL_TIMEOUT", 40.0)
 
     def __init__(
         self,
