@@ -62,5 +62,10 @@ data/*.jsonl
 data/api_token
 .spotify_cache
 
-# Cache
+# Tool / IDE / brainstorm clutter
 .superpowers/
+.claude/
+.kombai/
+.obsidian/
+.qoder/
+.agents/
