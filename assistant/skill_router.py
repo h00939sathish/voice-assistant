@@ -18,6 +18,7 @@ from assistant.interfaces import ILLMProvider, ITTSProvider
 from assistant.mcp_subprocess_loader import MCPSubprocessLoader, MCPSubprocessProxy
 from assistant.skill_response import SkillResponse
 from assistant.skills_registry import SkillsRegistry
+from assistant.terminal_chain import handle_terminal_chain
 
 logger = logging.getLogger("buddy.skill_router")
 
@@ -139,6 +140,12 @@ class SkillRouter:
         Route user input to appropriate skill.
         Returns: Response string or SkillResponse if skill handled, None if should use LLM Router.
         """
+        # Phase 0: deterministic chains worth more than the 4B model's judgement.
+        chain_reply = await handle_terminal_chain(text)
+        if chain_reply is not None:
+            print("   ⚡ Fast-path match: terminal chain")
+            return chain_reply
+
         # Phase 1: Fast keyword matching for SIMPLE intents ONLY.
         if self._is_single_browser_intent("browser", text):
             print("   ⚡ Fast-path match: browser")

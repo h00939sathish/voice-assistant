@@ -135,6 +135,26 @@ class TestLLMRouterDecisionMethods:
         )
         assert not router._agy_eligible("What is on my calendar?", "single_tool")
 
+    def test_agy_rejects_inflected_action_verbs(self, router):
+        # "opening" is not in _ACTION_VERBS; it must still count as an action.
+        assert not router._agy_eligible(
+            "Then why are you not opening it?", "single_tool"
+        )
+        assert not router._agy_eligible("You never launched the app.", "single_tool")
+        assert not router._agy_eligible("It keeps closing itself.", "single_tool")
+        assert not router._agy_eligible("Stop running commands in my folder.", "multi_step")
+
+    def test_agy_rejects_accountability_questions(self, router):
+        assert not router._agy_eligible(
+            "Why didn't you do it?", "single_tool"
+        )
+        assert not router._agy_eligible(
+            "Nothing happened, why?", "single_tool"
+        )
+        assert not router._agy_eligible(
+            "It didn't work last time.", "single_tool"
+        )
+
 
 @pytest.mark.asyncio
 async def test_complex_turn_falls_back_to_local_when_agy_fails(monkeypatch):
@@ -202,6 +222,12 @@ class TestLLMRouterBuildMessages:
         roles = [m["role"] for m in result]
         assert roles.count("system") == 1
         assert roles[0] == "system"
+
+    def test_build_messages_includes_tool_protocol(self, router):
+        result = router._build_messages("Open the terminal.", [])
+        system = result[0]["content"]
+        assert "TOOL PROTOCOL" in system
+        assert "voice mode" in system.lower()
 
     def test_should_skip_memory_for_time_query(self, router):
         assert router._should_skip_memory("what time is it") is True

@@ -57,6 +57,23 @@ def _timeout_from_env(name: str, default: float) -> float:
     return value if value > 0 else default
 
 
+# Appended to every system prompt.  Small local models role-play actions
+# ("launching it now…") instead of calling a tool, and the Antigravity path has
+# no tools at all, so both need the same ground truth: there is no mode that
+# removes tool access, and an action is only done when a tool result says so.
+_TOOL_PROTOCOL = (
+    "\n\nTOOL PROTOCOL:\n"
+    "- No mode disables your tools. There is no 'voice mode', 'text-only mode' "
+    "or similar restriction; never use one as a reason you cannot open apps, "
+    "run commands, or use a tool.\n"
+    "- When asked to open, launch, close, search, type, run, or change something, "
+    "call the matching tool and wait for its result.\n"
+    "- Never say an action succeeded, started, or is in progress unless a tool "
+    "call actually ran. If no available tool can do it, say so plainly in one "
+    "sentence instead of narrating the action.\n"
+)
+
+
 class LLMRouter(ILLMProvider):
     """Routes between multiple LLM providers with fallback logic"""
 
@@ -144,6 +161,26 @@ class LLMRouter(ILLMProvider):
         "pros and cons",
         "in simple terms",
         "for a beginner",
+    )
+
+    # A question about the assistant's own failure to act is a complaint, not a
+    # conceptual question.  Keep it on the tool path so the model sees its
+    # tools and can actually fix the previous turn.
+    _ACCOUNTABILITY_MARKERS = (
+        "why are you not",
+        "why aren't you",
+        "why did you not",
+        "why didn't you",
+        "why won't you",
+        "why can't you",
+        "why couldn't you",
+        "you didn't",
+        "you did not",
+        "you said you would",
+        "nothing happened",
+        "didn't work",
+        "did not work",
+        "not working",
     )
 
     # Live-data nouns belong to Buddy's local skills.  A conceptual question
@@ -416,9 +453,8 @@ class LLMRouter(ILLMProvider):
         self, user_message: str, history: list[dict[str, str]]
     ) -> list[dict[str, str]]:
         memory_prompt = self._memory_context(user_message)
-        messages = [
-            {"role": "system", "content": self.personality.system_prompt(memory_prompt)}
-        ]
+        system_prompt = self.personality.system_prompt(memory_prompt) + _TOOL_PROTOCOL
+        messages = [{"role": "system", "content": system_prompt}]
 
         if history:
             # Some chat templates (Qwen) only allow one system message at index
@@ -456,6 +492,32 @@ class LLMRouter(ILLMProvider):
             return True
         return AGY_MODE == "complex" and intent == "complex"
 
+    @classmethod
+    def _has_action_verb(cls, words: set[str]) -> bool:
+        """True when the turn contains an action verb in any inflection.
+
+        ``_ACTION_VERBS`` holds base forms, but people say "opening",
+        "launched", "runs".  A plain set intersection missed those and let an
+        action request fall through to the answer-only Antigravity path, which
+        has no tools and then invents an excuse for not acting.
+        """
+        verbs = cls._ACTION_VERBS
+        for word in words:
+            if word in verbs:
+                return True
+            for suffix, limit in (("ing", 4), ("ed", 3), ("s", 2)):
+                if not word.endswith(suffix) or len(word) <= limit:
+                    continue
+                stem = word[: -len(suffix)]
+                if stem in verbs:
+                    return True
+                # "opening" -> "open" (drop the doubled consonant of "running")
+                if stem + "e" in verbs:
+                    return True
+                if len(stem) > 2 and stem[-1] == stem[-2] and stem[:-1] in verbs:
+                    return True
+        return False
+
     def _agy_eligible(self, user_message: str, action: str) -> bool:
         """Whether an answer-only turn can be handed to Antigravity.
 
@@ -471,9 +533,11 @@ class LLMRouter(ILLMProvider):
 
         lower = user_message.lower().strip()
         words = set(re.findall(r"[a-z']+", lower))
-        if words & self._ACTION_VERBS:
+        if self._has_action_verb(words):
             return False
         if words & self._AGY_EXCLUDED_TERMS:
+            return False
+        if any(marker in lower for marker in self._ACCOUNTABILITY_MARKERS):
             return False
 
         try:
